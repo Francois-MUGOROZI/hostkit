@@ -176,7 +176,9 @@
 
 - name: Record what was deployed (kit drift compares against it)
   ansible.builtin.command:
-    argv: [kit, manifest, "{{ lookup('ansible.builtin.pipe', 'git -C ' + playbook_dir + ' describe --always --dirty') }}"]
+    # hostkit's version: set by the hostkit command (with +dev.<sha> for a
+    # source build), else the VERSION file shipped beside the playbooks.
+    argv: [kit, manifest, "{{ lookup('ansible.builtin.env', 'HOSTKIT_BUILD') or lookup('ansible.builtin.file', playbook_dir + '/../VERSION') | trim }}"]
   changed_when: true
 
 - name: Daily drift check units
