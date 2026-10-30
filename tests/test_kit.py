@@ -1,6 +1,6 @@
 """Unit tests for filter_plugins/kit.py (the model behind every rendered file).
 
-  uvx --with pyyaml pytest platform/ansible/tests
+  uv run pytest
 """
 import copy
 import os
@@ -10,11 +10,13 @@ import pytest
 import yaml
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "filter_plugins"))
+sys.path.insert(0, os.path.join(HERE, "..", "src", "hostkit", "ansible", "filter_plugins"))
 import kit  # noqa: E402
 
-PLATFORM = yaml.safe_load(open(os.path.join(HERE, "..", "..", "defaults.yml")))
-SERVER = {"edge": {"acme_email": "ops@example.com"}, "services": {"enabled": ["postgres", "minio"]}}
+PLATFORM = yaml.safe_load(open(os.path.join(HERE, "..", "src", "hostkit", "defaults.yml")))
+MINIO_IMAGE = "example/minio:1@sha256:" + "0" * 64
+SERVER = {"edge": {"acme_email": "ops@example.com"},
+          "services": {"enabled": ["postgres", "minio"], "engines": {"minio": {"image": MINIO_IMAGE}}}}
 ROOT = "/srv/platform"
 
 
@@ -198,6 +200,16 @@ def test_hardening_defaults_and_per_service_opt_out():
 def test_platform_images_must_be_pinned_by_digest():
     server = kit.merge(SERVER, {"edge": {"nginx_image": "nginx:latest"}})
     assert any("edge.nginx_image" in e for e in build(one_site(), {"shop": compose()}, server)["errors"])
+
+
+def test_minio_needs_an_image_named_by_the_server():
+    server = kit.merge(SERVER, {"services": {"engines": {"minio": {"image": ""}}}})
+    errors = build(one_site(), {"shop": compose()}, server)["errors"]
+    assert any(e.startswith("kit.services.engines.minio.image: required") for e in errors)
+    unpinned = kit.merge(SERVER, {"services": {"engines": {"minio": {"image": "example/minio:1"}}}})
+    assert any("minio.image" in e and "digest" in e for e in build(one_site(), {"shop": compose()}, unpinned)["errors"])
+    without = kit.merge(SERVER, {"services": {"enabled": ["postgres"]}})
+    assert not any("minio" in e for e in build(one_site(), {"shop": compose()}, without)["errors"])
 
 
 def test_backup_lists_engines_and_volumes():

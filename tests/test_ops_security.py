@@ -1,8 +1,8 @@
-"""Unit tests for platform/ops/security.py, the server's `kit-security` checks
+"""Unit tests for ops/security.py, the server's `kit-security` checks
 (the rules and bookkeeping; the checks themselves run against /proc, Docker
 and journald on a server).
 
-  uvx --with pyyaml pytest platform/ansible/tests
+  uv run pytest
 """
 import datetime as dt
 import gzip
@@ -12,7 +12,7 @@ import os
 import types
 
 HERE = os.path.dirname(__file__)
-spec = importlib.util.spec_from_file_location("ops_security", os.path.join(HERE, "..", "..", "ops", "security.py"))
+spec = importlib.util.spec_from_file_location("ops_security", os.path.join(HERE, "..", "src", "hostkit", "ops", "security.py"))
 sec = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sec)
 

@@ -1,17 +1,17 @@
-"""Unit tests for platform/ops/kit.py, the server-side `kit` command (the
+"""Unit tests for ops/kit.py, the server-side `kit` command (the
 parts that need no Docker).
 
-  uvx --with pyyaml pytest platform/ansible/tests
+  uv run pytest
 """
 import importlib.util
 import os
 import sys
 
 HERE = os.path.dirname(__file__)
-spec = importlib.util.spec_from_file_location("ops_kit", os.path.join(HERE, "..", "..", "ops", "kit.py"))
+spec = importlib.util.spec_from_file_location("ops_kit", os.path.join(HERE, "..", "src", "hostkit", "ops", "kit.py"))
 ops = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ops)
-sys.path.insert(0, os.path.join(HERE, "..", "filter_plugins"))
+sys.path.insert(0, os.path.join(HERE, "..", "src", "hostkit", "ansible", "filter_plugins"))
 import kit as render  # noqa: E402
 
 
