@@ -1,0 +1,17 @@
+# Rendered by Ansible (roles/monitoring) from {{ monitoring_smtp_env_file }}.
+# To switch provider, edit that file on the server and re-run the role.
+defaults
+auth on
+tls on
+tls_starttls {{ 'off' if monitoring_smtp.SMTP_TLS | default('starttls') == 'tls' else 'on' }}
+tls_trust_file /etc/ssl/certs/ca-certificates.crt
+syslog LOG_MAIL
+# Fail fast (e.g. a provider blocking a port) instead of stalling the notifier.
+timeout 30
+
+account default
+host {{ monitoring_smtp.SMTP_HOST }}
+port {{ monitoring_smtp.SMTP_PORT }}
+user {{ monitoring_smtp.SMTP_USER }}
+password "{{ monitoring_smtp.SMTP_PASS | replace('\\', '\\\\') | replace('"', '\\"') }}"
+from {{ monitoring_smtp.SMTP_FROM }}

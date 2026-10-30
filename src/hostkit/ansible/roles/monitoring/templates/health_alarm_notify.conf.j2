@@ -1,0 +1,6 @@
+# Rendered by Ansible (roles/monitoring). Read after Netdata's stock file:
+# only what differs from it is set here.
+sendmail="/usr/bin/msmtp"
+SEND_EMAIL="YES"
+EMAIL_SENDER="{{ monitoring_smtp.SMTP_FROM }}"
+DEFAULT_RECIPIENT_EMAIL="{{ monitoring_alert_to }}"

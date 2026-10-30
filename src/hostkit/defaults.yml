@@ -1,0 +1,301 @@
+# Platform defaults — every setting the kit renders, with the value a new server
+# gets. Nothing here names an organisation, a server or an app.
+#
+# Layers, later wins, merged key by key:
+#   1. this file
+#   2. the server: `kit:` in inventories/<server>/host_vars/<host>.yml
+#   3. the app: apps/<app>/app.yml (only the `app:` part below applies to apps)
+#   4. one site of the app: its entry under `sites:` in app.yml
+# Guardrails (bottom of this file) are checked after merging: an app cannot turn
+# one off; only the server can, by name, for one app (`kit.relax`).
+
+# Image references carry the digest of the image production runs, so a moved
+# tag cannot change what starts. Change tag and digest together.
+edge:
+  # Compose project of Caddy + nginx (lowercase letters, digits, - and _).
+  # Changing it on a running server makes Compose treat the running containers
+  # as someone else's.
+  project: edge
+  # Fixed container names (empty = Compose's <project>-<service>-1).
+  container_names: {}
+  nginx_image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+  caddy_image: caddy:2-alpine@sha256:86deaf5e3d3408a6ccec08fbb79989783dd26e206ae10bcf78a801dc8c9ab794
+  acme_email: ""                         # required: Let's Encrypt account contact
+  acme_ca: https://acme-v02.api.letsencrypt.org/directory
+  # IPv6 needs Docker's own IPv6 networking first; publishing [::] without it
+  # hides every IPv6 visitor's address behind the bridge gateway.
+  ipv6: false
+  # Volumes holding Caddy's certificates and state (empty = <project>_caddy_data / _config).
+  caddy_data_volume: ""
+  caddy_config_volume: ""
+  healthcheck_interval: 30s
+  # Caddy and nginx are core: memory the kernel keeps for them under pressure
+  # (a minimum, not a limit) and their priority (see services.priority).
+  memory_min: {caddy: 64m, nginx: 64m}
+  priority: {oom_score_adj: -900, cpu_shares: 4096}
+  nginx:
+    worker_connections: 1024
+    client_max_body_size: 100M
+    keepalive_timeout: 65
+    gzip_types: [text/plain, text/css, text/xml, text/javascript, application/json,
+                 application/javascript, application/xml+rss, application/atom+xml, image/svg+xml]
+    # One request-rate tier per kind of traffic, keyed by the visitor's address.
+    rate_tiers:
+      web: {zone_size: 20m, rate: 30r/s, burst: 60, connections: 30}
+      api: {zone_size: 20m, rate: 15r/s, burst: 30, connections: 20}
+      auth: {zone_size: 10m, rate: 5r/m, burst: 5, connections: 10}
+    connection_zone_size: 20m
+    proxy_timeouts: {connect: 60s, send: 60s, read: 60s}
+  logs:
+    retention_days: 90                   # nginx logs; an app can set its own
+    rotate_size: 100M                    # logrotate maxsize; no effect while logrotate runs only daily (Ubuntu's timer)
+    # One access log per app; every line names the site, the visitor's real
+    # address, the request's size (rl=, body included), the response's size,
+    # timings and which container answered.
+    format: >-
+      $time_iso8601 $host $remote_addr "$request" $status $body_bytes_sent
+      rl=$request_length rt=$request_time uct=$upstream_connect_time urt=$upstream_response_time
+      ua="$upstream_addr" us=$upstream_status rid=$request_id
+      "$http_referer" "$http_user_agent"
+
+# Shared Docker networks, created by the kit with fixed subnets so the edge can
+# trust exactly Caddy and apps can trust exactly nginx.
+networks:
+  edge: {name: edge_network, subnet: 172.23.0.0/16}       # Caddy <-> nginx
+  apps: {name: apps_network, subnet: 172.20.0.0/16}       # nginx <-> each app's routed services
+  mssql: {name: mssql_network, subnet: 172.30.0.0/16}
+  mongo: {name: mongo_network, subnet: 172.31.0.0/16}
+  redis: {name: redis_network, subnet: 172.29.0.0/16}
+  postgres: {name: postgres_network, subnet: 172.22.0.0/16}
+  minio: {name: minio_network, subnet: 192.168.48.0/20}
+
+# Shared engines and object storage. A server lists the ones it runs under
+# `kit.services.enabled`; turning one off never removes its volume, and the
+# kit refuses while an app still needs it.
+services:
+  project: services
+  enabled: []
+  # Directory of the engines' own env files (<env_dir>/.env.<engine>).
+  env_dir: "{root}/apps/data"
+  # The engines are core: the out-of-memory killer takes an app before them
+  # (-1000 would make them unkillable, which can freeze the whole server), and
+  # they get 4x an app's CPU share when the CPU is contended (no cap).
+  priority: {oom_score_adj: -900, cpu_shares: 4096}
+  # Per engine: `memory` is its ceiling (the engine sizes its cache from it:
+  # MSSQL takes 80 %, MongoDB's cache half of what is above 1 GB, min 256 MB);
+  # `memory_min` is memory the kernel keeps for it under pressure (cgroup
+  # memory.low), not an allocation. Keep the sum of minimums well under RAM.
+  engines:
+    mssql:
+      service: data-mssql
+      image: mcr.microsoft.com/mssql/server:2022-latest@sha256:e07b9699a2b749969f19d86563ceeea22bd3a69f7f1db85a8d1ac4bdaf0c6f56
+      port: 1433
+      data_path: /var/opt/mssql
+      volume: ""                         # empty = <project>_mssql_data
+      memory: 3g
+      memory_min: 2g
+      clean_stop: ["/opt/mssql/bin/launch_sqlservr.sh"]
+      command: ["/opt/mssql/bin/sqlservr"]
+      healthcheck:
+        test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P $${MSSQL_SA_PASSWORD} -C -Q 'SELECT 1' || exit 1"]
+        interval: 30s
+        timeout: 10s
+        retries: 5
+    mongo:
+      service: data-mongo
+      image: mongodb/mongodb-community-server:8.0.15-ubuntu2204@sha256:3de944138671a7cb2c15d60d8e838fa3211cd684196ec3b0c94474cafce29224
+      port: 27017
+      data_path: /data/db
+      volume: ""
+      memory: 1g
+      memory_min: 768m
+      clean_stop: ["python3", "/usr/local/bin/docker-entrypoint.py"]
+      command: ["mongod"]
+      healthcheck:
+        test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand(\"ping\")' || exit 1"]
+        interval: 30s
+        timeout: 10s
+        retries: 5
+    redis:
+      service: data-redis
+      image: redis:7.4-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+      port: 6379
+      data_path: /data
+      volume: ""
+      memory: 768m
+      memory_min: 64m
+      command: ["/bin/sh", "-c", "redis-server --requirepass $$REDIS_PASSWORD --save '60 1' --loglevel warning --maxmemory 512mb --maxmemory-policy noeviction --databases 16"]
+      healthcheck:
+        test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD PING | grep -q PONG"]
+        interval: 10s
+        timeout: 5s
+        retries: 5
+    postgres:
+      service: data-postgres
+      image: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+      port: 5432
+      data_path: /var/lib/postgresql
+      volume: ""
+      memory: 512m
+      memory_min: 128m
+      healthcheck:
+        test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+        interval: 10s
+        timeout: 5s
+        retries: 5
+    minio:
+      service: minio
+      image: ghcr.io/francois-mugorozi/minio:RELEASE.2024-12-18T13-15-44Z@sha256:a96390784141c0a777c1ac17176ae09a12cd8ff4de4c87ac305563489988cefe
+      port: 9000
+      console_port: 9001
+      data_path: /data
+      volume: ""
+      env_file: ""                       # empty = <env_dir>/.env.minio
+      memory_min: 256m
+      command: ["server", "/data", "--console-address", ":9001"]
+      # Internet-facing (media hosts): read-only like the apps; it writes only
+      # its data volume and these (its CA folder, its client's config).
+      read_only: true
+      writable: {/tmp: 64m, /root/.minio: 1m}
+      healthcheck:
+        test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 1"]
+        interval: 10s
+        timeout: 5s
+        retries: 5
+        start_period: 15s
+
+# What every app starts from. An app's app.yml overrides any of it; a site
+# entry overrides `security` and `site` for that site only.
+app:
+  security:
+    csp:
+      # Directive -> sources, in this order. The app's first-party zones, then
+      # the shared sources, then the app's extras are appended to the
+      # directives listed under `extendable`.
+      directives:
+        default-src: ["'self'"]
+        base-uri: ["'self'"]
+        frame-ancestors: ["'none'"]      # 'none' -> X-Frame-Options DENY, 'self' -> SAMEORIGIN
+        form-action: ["'self'"]
+        object-src: ["'none'"]
+        script-src: ["'self'", "'unsafe-inline'", "'unsafe-eval'"]
+        style-src: ["'self'", "'unsafe-inline'"]
+        img-src: ["'self'", "data:", "blob:", "https:"]
+        font-src: ["'self'", "data:", "https:"]
+        connect-src: ["'self'", "https:", "wss:"]
+        frame-src: ["'self'"]
+      flags: [upgrade-insecure-requests, block-all-mixed-content]
+      extendable: [script-src, style-src, img-src, font-src, connect-src, frame-src]
+      # Zones whose apex and every subdomain the app may load from (example.org ->
+      # https://example.org https://*.example.org).
+      first_party: []
+      # Outside services as named source sets: exactly the sources every site
+      # was allowed before (one shared list), now opted into per app or site
+      # with `use`, so a page that loads nothing from Google names none.
+      sources:
+        google-tag-manager:              # Tag Manager / Analytics (gtag.js)
+          script-src: [https://*.googletagmanager.com]
+          frame-src: [https://www.googletagmanager.com]
+        google-maps:                     # the Maps JavaScript API, and embedded maps (iframes)
+          script-src: [https://maps.googleapis.com, https://maps.gstatic.com]
+          frame-src: [https://www.google.com]
+        google-apis:                     # Google sign-in, reCAPTCHA, Firebase's loaders
+          script-src: [https://www.gstatic.com, https://apis.google.com]
+          frame-src: [https://www.google.com]
+        google-fonts:                    # Google Fonts, Material Icons
+          style-src: [https://fonts.googleapis.com]
+          font-src: [https://fonts.gstatic.com]
+      use: []
+      extra: {}
+      # A stricter version, sent as Content-Security-Policy-Report-Only: the
+      # browser blocks nothing and reports what this would block to the site's
+      # /.well-known/csp-report (nginx keeps them in csp-reports.log; the weekly
+      # security digest sums them up). Each directive here replaces the one
+      # above in that version; first-party zones, shared and extra sources are
+      # appended as above. null = no report-only header.
+      report_only:
+        script-src: ["'self'", "'unsafe-inline'"]
+        img-src: ["'self'", "data:", "blob:"]
+        font-src: ["'self'", "data:"]
+        connect-src: ["'self'"]
+    # Feature -> who may use it: [] denied, [self], or origins. Every powerful
+    # feature is denied unless a site grants it.
+    permissions:
+      accelerometer: []
+      autoplay: []
+      camera: []
+      display-capture: []
+      geolocation: []
+      gyroscope: []
+      magnetometer: []
+      microphone: []
+      midi: []
+      payment: []
+      usb: []
+    # HTTPS only, for a year, subdomains included. `preload: true` lets anyone
+    # submit the domain to the browsers' built-in list, which then binds every
+    # subdomain, also those hosted elsewhere, for months: only when the
+    # domain's owner asks (app.yml security.hsts.preload).
+    hsts: {max_age: 31536000, include_subdomains: true, preload: false}
+    headers:
+      X-Content-Type-Options: nosniff
+      Referrer-Policy: strict-origin-when-cross-origin
+      Cross-Origin-Opener-Policy: same-origin-allow-popups
+      X-Permitted-Cross-Domain-Policies: none
+    # Requests refused before they reach the app.
+    filters:
+      trace: true                        # TRACE/TRACK -> 405
+      hidden-files: true                 # /.git, /.env … (not /.well-known) -> 403
+      ops-dirs: true                     # /backup, /bin, /log(s), /sql, /temp, /tmp -> 403
+      secret-files: true                 # /x.env, /x.sql, /x.bak … at the root -> 403
+  site:
+    rate: web                            # web | api | auth | none
+    body_size: ""                        # empty = edge.nginx.client_max_body_size
+  # Added to every service of every app (kit.yml next to the app's compose).
+  container:
+    restart: unless-stopped
+    # The system journal (journald): a container's output outlives the
+    # container, sits with the server's own logs, is capped and kept as the
+    # journal is (host_vars base_journal_*) and is copied off the server hourly
+    # (backup_logs_*). `docker logs` reads it as before. options: the
+    # driver's own --log-opt values.
+    logging: {driver: journald, options: {}}
+    hardening: {cap_drop: [ALL], cap_add: [], no_new_privileges: true, init: true, pids_limit: 1024}
+    # Memory ceiling of each service: a limit, not an allocation (nothing is
+    # used until the app needs it). Override per service in app.yml
+    # (container.services.<name>.mem_limit); "" = no limit. Near the limit
+    # Netdata emails (80 %); at it, the container is killed and restarted.
+    mem_limit: 512m
+    # false: no swap inside the limit, so a leaking app is restarted cleanly
+    # instead of slowing down (the server's swap stays for the core).
+    swap: false
+    # Node versions that size their heap from the whole server instead of the
+    # container's limit (Node 18) get NODE_OPTIONS=--max-old-space-size at 75 %
+    # of mem_limit. Node 20+ follows the limit by itself. Replaces any
+    # NODE_OPTIONS the app's env file sets.
+    node_heap: false
+    # The service's own files are read-only: someone who gets into it cannot
+    # change them, nor drop a program and run it. /tmp (tmp_size) and each
+    # `writable` path ({path: size}) are in memory, emptied at restart,
+    # counted in mem_limit, and nothing in them can be run. Data to keep goes
+    # on a volume in compose.yml, as before. read_only: false switches it off
+    # for one service (render lists every such service).
+    read_only: true
+    tmp_size: 64m
+    writable: {}
+
+# The daily drift check (kit drift). `ignore`: path patterns (shell globs) it
+# does not report, e.g. a rollback copy kept on purpose until a date.
+drift:
+  ignore: []
+
+# Checked after every layer is merged. An app cannot turn these off; the
+# server can relax one for one app: kit.relax: {<app>: [<name>, …]}.
+guardrails:
+  - hsts                                 # HSTS header present
+  - nosniff                              # X-Content-Type-Options present
+  - hidden-files                         # dotfile filter on
+  - no-published-ports                   # apps publish no ports
+  - no-privileged                        # no privileged, host network/PID, extra devices
+  - no-docker-socket                     # never mounts the Docker socket
+  - mounts-in-app-dir                    # bind mounts only under the app's own folder

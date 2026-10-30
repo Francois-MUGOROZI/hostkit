@@ -1,0 +1,74 @@
+# Where this server keeps app env files, secrets and deployed config.
+# `root_dir` is a server-level inventory value shared by every role.
+backup_root_dir: "{{ root_dir | default('/root') }}"
+
+# Snapshot owner name in the repository; keep it stable when moving servers.
+backup_host: "{{ inventory_hostname }}"
+
+# Provisioned on the server out of band (never in git; see docs/rebuild-server.md):
+# RESTIC_REPOSITORY, AWS_DEFAULT_REGION, AWS_ACCESS_KEY_ID,
+# AWS_SECRET_ACCESS_KEY, RESTIC_PASSWORD_FILE.
+backup_env_file: "{{ backup_root_dir }}/infra/backup.env"
+backup_password_file: "{{ backup_root_dir }}/infra/backup.restic-password"
+
+# Compose service names of the shared engines on this server; empty = skip.
+# Servers set up with the kit get these (and backup_volumes) from
+# inventories/<server>/rendered/model.yml, read by host.yml.
+backup_engines:
+  mssql: ""
+  mongo: ""
+  postgres: ""
+  redis: ""
+backup_exclude_databases: []
+
+backup_paths:
+  - "{{ backup_root_dir }}/apps"
+  - "{{ backup_root_dir }}/infra"
+  - "{{ backup_root_dir }}/config"
+  - "{{ backup_root_dir }}/stacks"
+
+# Docker volumes backed up as plain files — only ones where that is safe
+# (object stores, certificates), never a live database's data directory.
+backup_volumes: []
+
+# Images no registry serves any more; saved into each backup so a rebuild
+# does not depend on the copy cached on the old server.
+backup_saved_images: []
+
+backup_retention: "--keep-daily 7 --keep-weekly 4 --keep-monthly 6"
+backup_schedule: "*-*-* 03:30:00"
+# Off on rehearsal copies: they must not write into the real repository.
+backup_timer_enabled: true
+backup_check_weekday: 7
+# On the first check of each month, also download and verify one of this many
+# parts of the stored data, a different one each month (12: all of it once a
+# year, ~1/12 of the repository downloaded per month). 0 = structure only.
+backup_check_read_parts: 12
+
+backup_staging_dir: /var/lib/kit-backup/staging
+backup_state_dir: /var/lib/kit-backup
+
+# Email when the repository holds more than this many GB (0 = never): a
+# warning well before the storage's free allowance (Backblaze B2: 10 GB) ends.
+backup_storage_alert_gb: 8
+
+# The last backup of an app taken before `kit lifecycle` empties (state down)
+# or destroys it: kept this many days, then forgotten.
+backup_final_keep_days: 180
+
+# Logs, kept for analysis and never restored (platform/ops/logs.sh): every
+# hour the journal's new lines as text into backup_logs_dir/journal, then that
+# folder and backup_logs_paths go to the same repository as snapshots tagged
+# kit-logs. Uploading is free; storage grows with the logs' size, not with
+# how often they are sent. Off with backup_timer_enabled (rehearsal copies).
+backup_logs: true
+backup_logs_dir: /var/log/kit
+backup_logs_paths: [/var/log/nginx]
+backup_logs_schedule: "*-*-* *:05:00"
+# Days kept on the server; the repository keeps 24 hourly, 7 daily, 4 weekly
+# and 3 monthly snapshots, so a day can be fetched for about 90 days + 3 months.
+backup_logs_keep_days: 90
+backup_logs_retention: "--keep-hourly 24 --keep-daily 7 --keep-weekly 4 --keep-monthly 3"
+
+# Older backup jobs this one replaces; removed once it has been proven.
+backup_legacy_cron_files: []

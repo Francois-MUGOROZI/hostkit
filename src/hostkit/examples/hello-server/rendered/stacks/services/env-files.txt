@@ -1,0 +1,2 @@
+/srv/platform/apps/data/.env.postgres
+/srv/platform/apps/data/.env.redis

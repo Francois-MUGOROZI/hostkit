@@ -1,0 +1,107 @@
+- name: Install debsums (package files checked against the packages)
+  ansible.builtin.apt:
+    name: debsums
+    state: present
+    install_recommends: false
+
+- name: Folders for reports, state and the image scanner
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - /etc/kit-security
+    - "{{ security_report_dir }}"
+    - "{{ security_state_dir }}"
+    - /var/cache/kit-security
+    - /var/cache/kit-security/grype
+    - "/usr/local/lib/kit-security/grype-{{ security_grype_version }}"
+
+- name: Grype's build for this server
+  ansible.builtin.set_fact:
+    security_grype_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+    security_grype_file: "grype_{{ security_grype_version }}_linux_{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}.tar.gz"
+
+# get_url checks the sha256 and skips the download when the file is there
+# with that sum.
+- name: Download Grype (checked against its sha256)
+  ansible.builtin.get_url:
+    url: "https://github.com/anchore/grype/releases/download/v{{ security_grype_version }}/{{ security_grype_file }}"
+    dest: "/var/cache/kit-security/{{ security_grype_file }}"
+    checksum: "sha256:{{ security_grype_sha256[security_grype_arch] }}"
+    mode: "0600"
+  when: not ansible_check_mode
+
+- name: Unpack it
+  ansible.builtin.unarchive:
+    src: "/var/cache/kit-security/{{ security_grype_file }}"
+    dest: "/usr/local/lib/kit-security/grype-{{ security_grype_version }}"
+    remote_src: true
+    include: [grype]
+    creates: "/usr/local/lib/kit-security/grype-{{ security_grype_version }}/grype"
+  when: not ansible_check_mode
+
+- name: Use that version
+  ansible.builtin.file:
+    src: "/usr/local/lib/kit-security/grype-{{ security_grype_version }}/grype"
+    dest: /usr/local/bin/grype
+    state: link
+    force: true
+  when: not ansible_check_mode
+
+- name: Install the checks
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../ops/security.py"
+    dest: /usr/local/sbin/kit-security
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write their settings
+  ansible.builtin.template:
+    src: security.conf.j2
+    dest: /etc/kit-security/security.conf
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Their service
+  ansible.builtin.template:
+    src: kit-security@.service.j2
+    dest: /etc/systemd/system/kit-security@.service
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Their timers
+  ansible.builtin.template:
+    src: kit-security.timer.j2
+    dest: "/etc/systemd/system/kit-security-{{ item.key }}.timer"
+    mode: "0644"
+  loop: "{{ security_schedule | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  notify: Reload systemd
+
+- name: Apply systemd changes before enabling the timers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable (or disable) the checks
+  ansible.builtin.systemd_service:
+    name: "kit-security-{{ item.key }}.timer"
+    enabled: "{{ security_checks }}"
+    state: "{{ 'started' if security_checks else 'stopped' }}"
+  loop: "{{ security_schedule | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: not ansible_check_mode
+
+# After the timers are on (their links are start-up files too), the first
+# run learns what is normal here (listening ports, SSH networks,
+# login and start-up files) without reporting it.
+- name: Learn what is normal on this server
+  ansible.builtin.command: /usr/local/sbin/kit-security watch
+  args:
+    creates: "{{ security_state_dir }}/watch.json"
+  when: security_checks and not ansible_check_mode

@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Check for outbound connections the allowlist refuses
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ monitoring_egress_check_every }}
+
+[Install]
+WantedBy=timers.target

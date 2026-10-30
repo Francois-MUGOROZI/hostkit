@@ -1,0 +1,79 @@
+- name: Root's SSH folder
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: ssh_admin_keys | length > 0
+
+- name: Drop cloud-init's "please log in as another user" restriction on root's keys
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    regexp: '^no-port-forwarding,.*command="echo .*Please login as'
+    state: absent
+  when: ssh_admin_keys | length > 0
+
+- name: Admin keys may log in as root
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    line: "{{ item }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ ssh_admin_keys }}"
+  loop_control:
+    label: "{{ item.split()[-1] }}"
+
+- name: A key cannot be both an admin key and revoked
+  ansible.builtin.assert:
+    that: ssh_both | length == 0
+    fail_msg: "In both ssh_admin_keys and ssh_revoked_keys: {{ ssh_both | join(', ') }}"
+    quiet: true
+  vars:
+    ssh_both: "{{ ssh_admin_keys | map('split') | map('last') | intersect(ssh_revoked_keys | map('split') | map('last')) }}"
+
+- name: Revoked keys may no longer log in
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    regexp: '(^|\s){{ (item.split() | last) | regex_escape }}$'
+    state: absent
+  loop: "{{ ssh_revoked_keys }}"
+  loop_control:
+    label: "{{ item.split() | last }}"
+
+- name: Look for the login user's authorised keys
+  ansible.builtin.stat:
+    path: "~{{ ansible_user }}/.ssh/authorized_keys"
+  register: ssh_authorized_keys
+
+- name: Refuse to turn passwords off without an authorised key
+  ansible.builtin.assert:
+    that: ssh_password_authentication or (ssh_authorized_keys.stat.exists and ssh_authorized_keys.stat.size > 0)
+    fail_msg: No authorised SSH key for {{ ansible_user }}; turning passwords off would lock you out.
+    quiet: true
+
+- name: Write the SSH hardening drop-in
+  block:
+    - name: Install the drop-in
+      ansible.builtin.template:
+        src: 00-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload SSH
+
+    - name: Validate the complete SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+  rescue:
+    - name: Remove the drop-in so a later restart cannot fail
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/00-hardening.conf
+        state: absent
+
+    - name: Stop here
+      ansible.builtin.fail:
+        msg: sshd -t rejected the configuration; the drop-in was removed and SSH was not reloaded.

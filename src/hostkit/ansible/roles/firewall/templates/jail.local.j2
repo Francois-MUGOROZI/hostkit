@@ -1,0 +1,15 @@
+# Managed by Ansible (platform/ansible/roles/firewall). Bans through ufw.
+[DEFAULT]
+bantime = 3600
+findtime = 600
+maxretry = 3
+banaction = ufw
+backend = auto
+
+[sshd]
+enabled = true
+port = {{ firewall_ssh_port }}
+logpath = /var/log/auth.log
+maxretry = {{ firewall_fail2ban_sshd.maxretry }}
+findtime = {{ firewall_fail2ban_sshd.findtime }}
+bantime = {{ firewall_fail2ban_sshd.bantime }}

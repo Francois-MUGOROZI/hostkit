@@ -1,0 +1,12 @@
+- name: Apply firewall rules
+  ansible.builtin.systemd_service:
+    name: kit-firewall
+    state: restarted
+    daemon_reload: true
+  # In check mode the unit file was not written, so there is nothing to restart.
+  when: not ansible_check_mode
+
+- name: Reload fail2ban
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    state: restarted

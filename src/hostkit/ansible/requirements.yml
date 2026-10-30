@@ -1,0 +1,5 @@
+# Collections the roles use: ansible-galaxy collection install -r platform/ansible/requirements.yml
+# (already included in the full `ansible` package).
+collections:
+  - name: community.general
+    version: ">=9.0.0"

@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/updates).
+[Unit]
+Description=Monthly security updates window
+
+[Timer]
+OnCalendar={{ updates_schedule }}
+Persistent=false
+
+[Install]
+WantedBy=timers.target

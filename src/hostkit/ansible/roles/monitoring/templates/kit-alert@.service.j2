@@ -1,0 +1,7 @@
+# Rendered by Ansible (roles/monitoring). Started by OnFailure= of other units.
+[Unit]
+Description=Email a failure report for %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kit-alert --unit %i

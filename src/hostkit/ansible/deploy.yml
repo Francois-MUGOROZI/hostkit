@@ -1,0 +1,21 @@
+# Deploys the rendered configuration to the server and starts the stacks:
+#   ansible-playbook -i inventories/<server> platform/ansible/deploy.yml [--check --diff]
+# Options (-e):
+#   kit_stacks=shop,edge   only these stacks (default: all, in ORDER)
+#   kit_pull=always        pull newer images for floating tags (default: missing)
+#   kit_start=false        copy files only, start nothing
+# Refuses when inventories/<server>/rendered is not what the settings produce.
+- name: Deploy
+  hosts: all
+  gather_facts: false
+  vars:
+    kit_stack_list: "{{ kit_stacks.split(',') if kit_stacks | default('') else kit_model.stacks }}"
+  tasks:
+    - name: Model
+      ansible.builtin.import_role:
+        name: kit
+        tasks_from: model
+    - name: Deploy
+      ansible.builtin.import_role:
+        name: kit
+        tasks_from: deploy

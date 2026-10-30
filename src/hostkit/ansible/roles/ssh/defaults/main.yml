@@ -1,0 +1,13 @@
+ssh_password_authentication: false
+# Root keeps key login (prohibit-password); console logins still use the
+# password, which is the recovery path if SSH ever breaks.
+ssh_permit_root_login: prohibit-password
+
+# Public keys that may log in as root (key only). Added if missing; other keys
+# already there are left alone. Cloud images restrict root's keys with a
+# "Please login as …" command; that restriction is removed for these keys.
+ssh_admin_keys: []
+# Keys that may no longer log in (an operator who left, a lost laptop):
+# removed from root's authorised keys wherever they are. Key text or just its
+# comment (the last word) is enough. A key cannot be in both lists.
+ssh_revoked_keys: []

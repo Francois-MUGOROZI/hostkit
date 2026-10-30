@@ -1,0 +1,12 @@
+# Rendered by Ansible (roles/security).
+[Unit]
+Description=Security check: {{ item.key }}
+
+[Timer]
+OnCalendar={{ item.value }}
+RandomizedDelaySec=5m
+Persistent=true
+Unit=kit-security@{{ item.key }}.service
+
+[Install]
+WantedBy=timers.target

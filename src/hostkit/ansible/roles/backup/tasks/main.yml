@@ -1,0 +1,108 @@
+- name: Install restic
+  ansible.builtin.apt:
+    name: restic
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Look for the backup target file
+  ansible.builtin.stat:
+    path: "{{ backup_env_file }}"
+  register: backup_env
+
+- name: Stop when the backup target is not configured
+  ansible.builtin.assert:
+    that: backup_env.stat.exists
+    fail_msg: "{{ backup_env_file }} is missing — see platform/ansible/README.md (Backups)."
+    quiet: true
+
+- name: Generate the repository password once
+  ansible.builtin.shell: umask 077 && openssl rand -base64 33 > {{ backup_password_file | quote }}
+  args:
+    creates: "{{ backup_password_file }}"
+
+- name: Create config and state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - /etc/kit-backup
+    - "{{ backup_state_dir }}"
+
+- name: Install the backup script
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../ops/backup.sh"
+    dest: /usr/local/sbin/kit-backup
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the log copy script
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../ops/logs.sh"
+    dest: /usr/local/sbin/kit-logs
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the backup config
+  ansible.builtin.template:
+    src: backup.conf.j2
+    dest: /etc/kit-backup/backup.conf
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install the systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - kit-backup.service
+    - kit-backup.timer
+    - kit-logs.service
+    - kit-logs.timer
+  notify: Reload systemd
+
+- name: Initialise the repository if it does not exist yet
+  ansible.builtin.shell: |
+    set -a; . {{ backup_env_file | quote }}; set +a
+    if restic cat config >/dev/null 2>&1; then echo "repository exists"; else restic init; fi
+  args:
+    executable: /bin/bash
+  register: backup_init
+  changed_when: "'created restic repository' in backup_init.stdout"
+  # A server that does not run backups (a rehearsal copy) has no reason to
+  # touch the repository.
+  when: backup_timer_enabled
+
+- name: Apply systemd changes before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable (or disable) the daily backup timer
+  ansible.builtin.systemd_service:
+    name: kit-backup.timer
+    enabled: "{{ backup_timer_enabled }}"
+    state: "{{ 'started' if backup_timer_enabled else 'stopped' }}"
+  # In check mode the unit file is not written yet, so there is nothing to enable.
+  when: not ansible_check_mode
+
+- name: Enable (or disable) the hourly log copy
+  ansible.builtin.systemd_service:
+    name: kit-logs.timer
+    enabled: "{{ backup_timer_enabled and backup_logs }}"
+    state: "{{ 'started' if backup_timer_enabled and backup_logs else 'stopped' }}"
+  when: not ansible_check_mode
+
+- name: Remove the backup jobs this one replaces
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ backup_legacy_cron_files }}"

@@ -1,0 +1,499 @@
+# Ansible — host setup
+
+Run from the repository root on your own machine (Ansible ≥ 2.16). Nothing is
+installed on the servers beyond what the roles manage; Ansible connects over
+SSH.
+
+```bash
+# Preview exactly what would change on a server — changes nothing
+ansible-playbook -i inventories/<server> platform/ansible/host.yml --check --diff
+
+# Apply
+ansible-playbook -i inventories/<server> platform/ansible/host.yml
+
+# One role only: each role is a tag
+ansible-playbook -i inventories/<server> platform/ansible/host.yml --tags firewall
+```
+
+Before pushing, run the same checks CI runs on every pull request:
+`platform/ci/validate.sh` (needs Docker and ansible-lint).
+
+Each server has its own folder under `inventories/` holding only its values;
+everything else comes from each role's `defaults/main.yml`. To set up a new
+server, copy `inventories/example/` and edit it. A machine is taken over once
+with `bootstrap.yml`, or the whole way by `platform/ops/rebuild.sh` (see
+[`docs/rebuild-server.md`](../../docs/rebuild-server.md)). The scripts in
+`platform/ops/` are described in [`platform/ops/README.md`](../ops/README.md).
+
+| Role | What it sets up |
+|---|---|
+| `base` | Time zone (`base_timezone`, default `Etc/UTC`, prod `Europe/Berlin`; the timers run in it), the tools the kit's scripts use, a swap file when `base_swap_gb` is above 0 (default 0 = none, prod 8; swappiness 10; apps get none), the journal's size and age (`base_journal_*`, 4 GB, 90 days) |
+| `docker` | Docker at pinned versions (held; moving them: [`docs/upgrades.md`](../../docs/upgrades.md)), `daemon.json` (`docker_daemon_config`; a change restarts every container), registry logins (below) |
+| `firewall` | ufw (80, 443, SSH), fail2ban, blocked addresses, egress control for containers (`firewall_egress_mode`: off by default, prod enforces) — below |
+| `ssh` | Root by key only for `ssh_admin_keys`, password login off; `ssh_revoked_keys` removed (an operator who left, a lost laptop: [`docs/operators.md`](../../docs/operators.md)); `sshd -t` checks the change before SSH reloads |
+| `backup` | Nightly encrypted off-box backup, hourly copy of the logs (below) |
+| `monitoring` | Netdata alerts by email (below); emails when Docker restarts a container on its own, and when a container tries an outbound connection the egress allowlist refuses |
+| `security` | Security checks by email: suspicious activity hourly, system files and the apps' errors daily, image flaws and a digest of attacks weekly (below) |
+| `updates` | Security updates once a month, reboot only if needed, email report; `kit-update now` for urgent fixes (below) |
+
+## What runs when
+
+Times are server time (`base_timezone`) unless the schedule names a zone.
+`+≤ n min` is a random delay added to each run.
+
+| When | Unit | What | Settings |
+|---|---|---|---|
+| every 5 min, from 5 min after boot | `kit-restarts.timer` | containers Docker restarted on their own | `monitoring_restart_alerts`, `monitoring_restart_check_every` |
+| every 5 min, from 5 min after boot, when egress control is on | `kit-egress-alerts.timer` | outbound connections the allowlist refuses | `monitoring_egress_alerts`, `monitoring_egress_check_every` |
+| hourly at :00 +≤ 5 min | `kit-security-watch.timer` | the security watch | `security_schedule`; `security_checks` (all five) |
+| hourly at :05 +≤ 5 min | `kit-logs.timer` | the logs' copy off the server | `backup_logs_schedule`, `backup_logs` |
+| daily 03:30 +≤ 15 min | `kit-backup.timer` | the nightly backup; on Sundays also the repository check, which on the first Sunday of a month reads 1/12 of the data | `backup_schedule`, `backup_check_weekday`, `backup_check_read_parts`; `backup_timer_enabled` (both backup timers) |
+| daily 05:15 +≤ 5 min | `kit-security-files.timer` | package files changed on disk | `security_schedule` |
+| daily 07:15 +≤ 10 min | `kit-drift.timer` | the drift check | `kit_drift_schedule`, `kit_drift_timer_enabled` |
+| daily 07:30 +≤ 5 min | `kit-security-apps.timer` | the apps' errors and slowness | `security_schedule` |
+| daily | `logrotate.timer` (Ubuntu's) | nginx's logs rotated | the app's `log_retention_days` |
+| Sunday 04:30 +≤ 5 min | `kit-security-images.timer` | image flaws | `security_schedule` |
+| Monday 07:00 +≤ 5 min | `kit-security-digest.timer` | the weekly digest | `security_schedule` |
+| first Sunday of the month, 04:00 Africa/Kigali | `kit-update.timer` | security updates | `updates_schedule`, `updates_enabled` |
+| 5 min after every boot | `kit-update-after-boot.timer` | after an update reboot only: emails that the server is back, with `kit status` | — |
+| at boot, and whenever Docker restarts | `kit-firewall.service` | blocked addresses and egress rules | — |
+
+A run missed while the server was off happens at the next boot
+(`Persistent=true`), except `kit-update`: a missed window waits for the next
+month. On the server, `systemctl list-timers 'kit-*'` shows each timer's last
+and next run.
+
+## Apps and the edge (`roles/kit`)
+
+The edge (Caddy for TLS, nginx for routing), the shared engines and every app
+are rendered from settings, then deployed:
+
+| Source (edit these) | What it sets |
+|---|---|
+| `platform/defaults.yml` | Every platform default: security headers, request filters, rate tiers, log format and retention, engines (images pinned by digest), container hardening |
+| `inventories/<server>/host_vars/<host>.yml`, `kit:` | This server's changes to those defaults (names, enabled engines, ACME email, subnets) |
+| `inventories/<server>/apps/<app>/` | Each app: `app.yml` + `compose.yml` — see [`docs/app-contract.md`](../../docs/app-contract.md) |
+
+Any key of `platform/defaults.yml` can be changed under `kit:`. A few that
+only a server sets:
+
+| `kit:` key | What it does |
+|---|---|
+| `edge.acme_ca` | The ACME directory Caddy gets certificates from (default Let's Encrypt's); e.g. a staging directory on a test server |
+| `edge.ipv6` | Also publish 80 and 443 on IPv6. Turn on Docker's own IPv6 networking first, or every IPv6 visitor's address is hidden behind the bridge gateway |
+| `services.engines.<engine>.memory`, `.memory_min`, `.priority` | The engine's memory ceiling, the memory the kernel keeps for it under pressure, its OOM and CPU priority (over `services.priority`) |
+| `relax: {<app>: [<guardrail>, …]}` | Lifts one guardrail for one app; render warns about it |
+| `drift.ignore` | What the drift check does not report (below) |
+
+What the edge does to a request (headers, rate tiers, filters, log format,
+status codes): [`docs/edge.md`](../../docs/edge.md).
+
+```bash
+# Render (local; writes inventories/<server>/rendered/, commit it with the change)
+ansible-playbook -i inventories/<server> platform/ansible/render.yml
+
+# Preview: the files that would change and what app states would do
+# (kit install --dry-run); changes nothing but the kit's staging folder
+ansible-playbook -i inventories/<server> platform/ansible/deploy.yml --check --diff
+
+# Deploy: refuses when rendered/ is not what the settings produce
+ansible-playbook -i inventories/<server> platform/ansible/deploy.yml
+```
+
+| Option | What it does |
+|---|---|
+| `-e kit_stacks=shop,edge` | `kit up` starts only these stacks (`services` only when listed). Every stack's files, the nginx and Caddy reloads, `kit lifecycle` and `kit provision` still cover the whole server |
+| `-e kit_pull=always` | Newer images for moving references such as `:main` (default `missing`) |
+| `-e kit_start=false` | Files only: nginx and Caddy are still installed and reloaded; networks, folders and volumes created; the manifest and the drift timer written. No `kit up`, `kit lifecycle` or `kit provision` |
+| `-e kit_confirm_remove=shop[,…]` | Allows deleting these apps' data (`state: down`, or removed from the repository) |
+
+The deploy, in order:
+1. renders into a scratch folder and stops if `rendered/` differs;
+2. installs the `kit` command and `/etc/kit.conf`, and unpacks the rendered
+   files into `<root>/.kit-staging/bundle` on the server;
+3. `kit install`:
+   - refuses, before installing anything, when an app would lose its data
+     without `kit_confirm_remove`;
+   - copies the changed files into place;
+   - checks nginx's new configuration in a throwaway container, installs it,
+     has the live nginx check it again, then reloads it. If the live nginx
+     refuses it, the previous one (kept in `<root>/config/edge/nginx.previous`)
+     is put back and the deploy stops;
+   - Caddy is reloaded when its file changed;
+4. `kit networks` (fixed subnets; a network with another subnet stops the
+   deploy, since recreating it would detach every container), `kit folders`,
+   `kit volumes`;
+5. `kit up services`: an unhealthy shared service stops the deploy here;
+6. `kit lifecycle`: paused apps stopped, down apps emptied, removed apps
+   destroyed
+   ([app-contract.md](../../docs/app-contract.md#pausing-emptying-or-removing-an-app));
+7. `kit provision`: missing databases, users and buckets are created,
+   existing ones are left alone, and every credential is checked;
+8. the apps and the edge, in one `kit up`. A stack not healthy within 240 s
+   does not stop the others; a stack Compose cannot start stops the rest.
+   Either fails the deploy at the end;
+9. `kit manifest <commit>` for the drift check, and the drift timer.
+
+So new edge configuration is live before the apps start. A container whose
+configuration did not change keeps running.
+
+### The `kit` command (on the server)
+
+`platform/ops/kit.py`, installed as `/usr/local/sbin/kit` by the deploy. It
+works on `<root>/stacks/<name>/`. Its settings, in `/etc/kit.conf`, are
+written by the deploy: `ROOT_DIR` and `IMAGES_KEEP_PREVIOUS`.
+
+| Command | What it does |
+|---|---|
+| `kit status` | Every stack: container, state, health, restarts; apps not `running`; services on a rolled-back build |
+| `kit up [<stack>…] [--pull missing\|always\|never] [--timeout 240]` | Starts stacks in order (all by default, `--remove-orphans`) and waits until healthy; skips paused and down apps; then records the builds (below) |
+| `kit pull [<stack>…] [--always]` | Fetches every image a stack runs, mounted ones included: missing ones, or newer ones too with `--always` |
+| `kit provision [--check] [<app>…]` | Creates missing databases, users and buckets (`--check`: reports only), and checks every credential logs in. Prints no secret |
+| `kit drift` | What no longer matches the deployment (below); exit 1 when anything differs |
+| `kit lifecycle [--plan] [--confirm-remove <app>,…]` | Applies the app states; `--plan` only lists what it would do |
+| `kit images [--prune [--dry-run]]` | The builds each moving reference ran here, newest first; `--prune` deletes older ones now |
+| `kit rollback <stack> <service> [--timeout 240]` | Runs the previous build again; `kit up <stack> --pull always` returns to the newest |
+| `kit folders [--check]` | Creates the apps' declared folders and gives them their owner and mode |
+| `kit networks`, `kit volumes` | Create the missing shared networks and external volumes |
+| `kit install <bundle> [--dry-run] [--confirm-remove <app>,…]` | Puts an unpacked deploy bundle in place (step 3 above) |
+| `kit nginx <dir>` | Checks, installs and reloads an nginx configuration |
+| `kit caddy-reload` | Reloads Caddy |
+| `kit manifest <commit>` | Records the deployed files' checksums |
+
+The deploy runs `install`, `caddy-reload`, `networks`, `folders`, `volumes`,
+`up`, `lifecycle`, `provision` and `manifest` itself; the drift timer runs
+`drift`.
+
+Each stack folder has a `.env` naming its project, its files and the app's
+state, so plain `docker compose` works there for reading:
+
+```bash
+cd <root>/stacks/<app> && docker compose logs -f
+```
+
+Start and recreate with `kit up`, not `docker compose up -d`. Plain Compose
+ignores `state:` (it starts a paused or down app) and leaves `KIT_IMAGES_*`
+unset, so a service that mounts images gets an empty `kit.mounted-images`
+label: that label is how a changed mounted image recreates the service.
+
+**Drift check.** Daily at 07:15 (`kit-drift.timer`), `kit drift` reports:
+- files changed, added or removed by hand since the deploy (against the
+  deploy's manifest and commit);
+- containers that no longer match their files (`compose --dry-run`);
+- env files whose setting names differ from the `.example` files. A setting
+  added to an env file on the server must be added to its `.example` too,
+  or it is reported every day;
+- env values pointing at one of this server's domains that it no longer
+  serves;
+- env files no stack uses;
+- apps removed from the repository but still on the server, containers that
+  belong to no stack, and paused or down apps that still run;
+- the apps' declared folders missing, or with another owner or mode;
+- credentials that fail to log in.
+
+Any difference fails the unit, and its `OnFailure=` emails the report. To
+leave something out on purpose, list shell globs under the server's
+`kit: drift: ignore:`. Each is matched against a report line's text before
+its first `:`: an env file's path, a stack's name, `container <name>`. A
+deployed file changed by hand cannot be left out this way.
+
+**Image builds.** Apps keep moving references (`:main`); nothing in this
+repository changes when a new build is deployed. After each `kit up`, the
+server records the build behind every image reference not pinned by digest,
+mounted images included (`/var/lib/kit/images.json`). Once the stack is
+healthy, it deletes older builds, keeping the current one and
+`kit_images_keep_previous` (host_vars, default 1) before it, so
+`kit rollback` has something to go back to. `kit status` says when a service
+runs a rolled-back build.
+
+**nginx logs** are rotated daily by Ubuntu's logrotate timer
+(`/etc/logrotate.d/kit-nginx`, rendered) and kept 90 days, or the app's
+`log_retention_days`. Container output goes to the system journal (90 days,
+4 GB; see Logs under Backups).
+
+## Image registries (`roles/docker`)
+
+Apps' private images are pulled with a read-only token per registry, kept on
+the server in `<root_dir>/infra/registry-<host>.env` (`USER=`, `TOKEN=`;
+never in git, restored with the backup). `docker_registries` lists the
+registries (prod: `[ghcr.io]`). The role runs `kit-registry-login` for them:
+it logs Docker in only where its stored login differs, and prints one line
+per registry (`unchanged`, `logged in`, `adopted`, `missing`,
+`login FAILED`), never a credential. A missing token does not stop the
+role; it says how to add one. With `docker_registry_adopt` (default true), a
+registry Docker is already logged in to without a file gets its file written
+from that login, so the token reaches the backup.
+
+```bash
+ssh <server> 'umask 077; cat > <root_dir>/infra/registry-ghcr.io.env'   # USER=..., TOKEN=..., Enter, Ctrl-D
+ansible-playbook -i inventories/<server> platform/ansible/host.yml --tags docker
+kit-registry-login --dir <root_dir>/infra [--adopt] [<host>…]          # on the server; no host: every file there
+```
+
+## Firewall (`roles/firewall`)
+
+ufw refuses every incoming connection except TCP 80, 443 and the SSH port
+(`ansible_port`, else 22). `firewall_ssh_allow_from` (addresses or ranges,
+e.g. a VPN's) allows SSH from those only and removes the open rule.
+`firewall_remove_rules` deletes old ufw rules. Ports Docker publishes never
+pass through ufw, which is why containers publish only to 127.0.0.1, apart
+from Caddy's 80 and 443 (prod's `docker_daemon_config` makes 127.0.0.1 the
+default).
+
+`kit-firewall` adds what ufw cannot express. `kit-firewall.service` applies
+it at boot and whenever Docker restarts:
+- `firewall_block_ips`: addresses neither the host nor any container may
+  reach. Removing one takes effect at the next reboot.
+- Egress control for containers, `firewall_egress_mode`: `off` (default),
+  `log` (record what would be refused) or `enforce` (refuse and record; prod
+  since 2026-10-27). A container may open new connections out only to TCP
+  53, 80, 443, 465 and 587 and UDP 53 and 123 (`firewall_egress_allow_tcp`,
+  `firewall_egress_allow_udp`). The host's own connections are not
+  filtered. Refused attempts are emailed (Monitoring, below).
+
+```bash
+kit-firewall report                 # refused outbound attempts (would-be refused in log mode), last 7 days
+kit-firewall report '1 day ago'     # any start journalctl --since takes
+```
+
+**fail2ban** (`firewall_fail2ban`, on): an address with 3 failed SSH logins
+within 600 s is banned through ufw for 86400 s (`firewall_fail2ban_sshd`).
+That includes an operator's own address: three failures lock it out for a
+day. Lift a ban from another address or the provider's console:
+`fail2ban-client set sshd unbanip <ip>`.
+
+## Backups (`roles/backup`)
+
+Daily at 03:30 server time (`backup_schedule`, up to 15 min later at random),
+`kit-backup` dumps every database on the shared engines, then restic
+encrypts and uploads the dumps plus the configured paths and volumes to an
+S3-compatible bucket. Retention (`backup_retention`): 7 daily, 4 weekly,
+6 monthly. On `backup_check_weekday` (7, Sunday) the run also checks the
+repository's structure. On the first such day of a month it also downloads
+and verifies one part of the stored data, a different part each month
+(`backup_check_read_parts`, 12: all of it in a year).
+
+**Before the first run**, create `<root_dir>/infra/backup.env` on the server
+(mode 600). It is the only file that names the storage provider:
+
+```bash
+RESTIC_REPOSITORY=s3:https://<s3-endpoint>/<bucket>/<server-name>
+AWS_DEFAULT_REGION=<region>
+AWS_ACCESS_KEY_ID=<key id>
+AWS_SECRET_ACCESS_KEY=<key>
+RESTIC_PASSWORD_FILE=<root_dir>/infra/backup.restic-password
+```
+
+Give the server a key that can list, read and write but **not delete**, scoped
+to its own prefix, and set the bucket to remove hidden files after 30 days.
+On Backblaze B2 that is `b2 key create --bucket <bucket> --name-prefix
+<server-name>/ <key-name> listBuckets,listFiles,readFiles,writeFiles`; restic's
+deletes then only hide files, so a compromised server cannot erase history.
+
+The role generates the repository password on first run. **Copy it into your
+password manager** — without it the backups cannot be read:
+
+```bash
+ssh <server> cat <root_dir>/infra/backup.restic-password
+```
+
+| Setting | Default | What |
+|---|---|---|
+| `backup_host` | the inventory name | The name its snapshots are filed under. Keep it when the server moves to another machine: retention, `kit-restore`, `fetch-logs.sh` and the `.env` sections go by it |
+| `backup_paths` | `<root>/apps`, `infra`, `config`, `stacks` | Folders copied as files |
+| `backup_engines`, `backup_volumes` | from `rendered/model.yml` | Engines dumped; volumes copied as files (MinIO, Caddy's certificates), never a live database's |
+| `backup_exclude_databases` | none | MSSQL and PostgreSQL databases not dumped (MongoDB is dumped whole) |
+| `backup_saved_images` | none (prod too) | Images no registry serves any more: saved into each backup, loaded again by `kit-restore fetch` |
+| `backup_storage_alert_gb` | 8 | Email when the repository holds more (B2's free allowance is 10 GB) |
+| `backup_final_keep_days` | 180 | How long final backups are kept (below) |
+| `backup_timer_enabled` | true | false on rehearsal copies: no backups, no log copy, the repository untouched |
+
+**Final backups.** Before `kit lifecycle` empties or destroys an app, it runs
+`kit-backup --final <app> <path>…`: every database dump plus the app's
+folders and volumes, tagged `kit-final` and `app:<app>`. They are kept
+`backup_final_keep_days` whatever the nightly retention; the nightly run
+forgets older ones. Nothing restores one for you. `kit-restore` is for whole
+servers: its `latest` is the newest `kit-backup` snapshot, and given a
+`kit-final` one it would load every engine from that snapshot's dumps. To
+take files out of one, on the server:
+
+```bash
+set -a; . <root_dir>/infra/backup.env; set +a
+restic snapshots --tag kit-final                              # the app:<app> tag names the app
+restic restore <id> --target /root/final-<app> [--include <path>]
+```
+
+The dumps are under `var/lib/kit-backup/staging/` in what it restores; to
+load one database from them, see
+[`docs/database-onboarding.md`](../../docs/database-onboarding.md#backups--restore).
+
+On the server:
+
+```bash
+systemctl start kit-backup.service         # run now
+journalctl -u kit-backup.service -n 50     # last run's log
+kit-backup --dump-only                     # dumps into /var/lib/kit-backup/staging only, no upload
+set -a; . <root_dir>/infra/backup.env; set +a; restic snapshots
+```
+
+A whole server comes back with `rebuild.sh`
+([`docs/rebuild-server.md`](../../docs/rebuild-server.md)), which runs
+`kit-restore` ([`platform/ops/README.md`](../ops/README.md)).
+
+### Logs (`kit-logs`, hourly)
+
+Every container writes to the system journal (`platform/defaults.yml`
+`app.container.logging`), so its output outlives the container and sits with
+the server's own logs: `docker logs <name>` and
+`journalctl CONTAINER_NAME=<name>` both read it. The journal keeps 90 days
+within 4 GB; nginx keeps its own files 90 days.
+
+Every hour at :05 `kit-logs` writes the journal's new lines as text
+(`/var/log/kit/journal/<UTC day>/<hour>.log.gz`) and sends them, nginx's logs
+and the security reports to the same repository as snapshots tagged
+`kit-logs`: for analysis, never restored (restore and rebuild take
+`kit-backup`). Only what is new is sent each hour; uploads cost nothing on B2,
+storage grows with the logs (~3 MB a day on prod). Kept 90 days on the server,
+then 3 monthly snapshots: about 6 months in all. Netdata alerts when the copy
+is 6 hours late. The nightly run emails when the repository passes
+`backup_storage_alert_gb` (8). `kit-logs --export` writes the text files
+without uploading.
+
+Read a range of days on your machine, also when the server is gone:
+
+```bash
+platform/ops/fetch-logs.sh my-server 2026-10-27 [2026-10-28]   # into _workspace/logs/<host>/
+zgrep -h ' shop-shop-web-1: ' _workspace/logs/my-server/journal/2026-10-27/*.gz
+```
+
+## Monitoring and alerts (`roles/monitoring`)
+
+Alerts go by email to `SMTP_TO` in the server's mail settings (below), or to
+`monitoring_alert_email` in host_vars when that is not set.
+
+| What | How |
+|---|---|
+| Host memory, swap, CPU (10-minute average), disk space | Netdata stock alerts |
+| Containers unhealthy or down | Netdata stock alerts (Docker collector) |
+| OOM kills, disk filling within hours, a container near its memory limit (only containers that have one) | `health.d/kit-alerts.conf` — stock alerts Netdata ships silent, set to email |
+| A container Docker restarted after it stopped on its own (crash, killed at its memory limit) | `kit-restarts.timer` (every 5 min): name, exit codes, memory kills, restart count; at most one email per container per hour (`monitoring_restart_alert_throttle_minutes`) |
+| A container tried a new outbound connection the egress allowlist refuses (or would, in `log` mode) | `kit-egress-alerts.timer` (every 5 min, only while `firewall_egress_mode` is not `off`): container, destination, attempts; at most one email per container and destination per 24 h (`monitoring_egress_alert_throttle_hours`) |
+| A backup run fails | `OnFailure=` on `kit-backup.service` → `kit-alert` emails the unit's log |
+| The drift check finds a difference; a security check run fails | `OnFailure=` on `kit-drift.service` and `kit-security@.service` → `kit-alert` |
+| No successful backup for `monitoring_backup_max_age_hours` (26), no log copy for `monitoring_logs_max_age_hours` (6) | Netdata checks on `/var/lib/kit-backup/last-success` and `logs-success` |
+| An app's server errors or slowness that lasted | not from Netdata: the daily `kit-security apps` report (below). Netdata charts each app's requests and response times (`monitoring_web`) and its stock web_log alerts are off |
+| A container above half a core for 15 minutes, the server sending over 20 Mbit/s for 10 minutes, unusual behaviour across the server's metrics (Netdata's anomaly detection) | `health.d/kit-alerts.conf`; thresholds (`monitoring_container_cpu_percent`, `monitoring_sent_mbit`, `monitoring_anomaly_percent`) sit far above a normal week on prod |
+| Site or server down | **Optional.** UptimeRobot (free, from outside, so it still works when the server is down): `monitoring_uptime_checks` |
+
+Everything except the last row runs on the server itself and needs only the
+SMTP settings below. Netdata is core, like the engines and the edge: under
+memory pressure the kernel kills an app before it and keeps 256 MB for it
+(`monitoring_netdata_oom_score_adj`, `monitoring_netdata_memory_min`), so the
+alerts still go out. What to do about each email:
+[`docs/operations.md`](../../docs/operations.md#emails-and-what-to-do-about-each).
+
+**Uptime checks** (optional; off until `monitoring_uptime: true` in the
+server's host_vars) watch every app's `uptime:` URL (app.yml), or
+`monitoring_uptime_checks` when set: the account's monitors named
+`<server>: …` are created or deleted to match; others are left alone. The
+UptimeRobot **Main API key** lives on the server (mode 600, never in git),
+and the alert address must exist as an UptimeRobot alert contact (the
+sign-up email does):
+
+```bash
+ssh <server> 'umask 077; cat > <root_dir>/infra/uptimerobot.env'   # type UPTIMEROBOT_API_KEY=..., Enter, Ctrl-D
+ansible-playbook -i inventories/<server> platform/ansible/host.yml --tags uptime
+```
+
+**Outgoing mail** comes from `<root_dir>/infra/smtp.env` on the server (mode
+600, never in git) — any SMTP provider:
+
+```bash
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=...
+SMTP_PASS=...
+SMTP_FROM=alerts@example.com
+SMTP_TLS=starttls        # the default; or tls (port 465)
+SMTP_TO=you@example.com  # where alerts go
+```
+
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` are
+required: `host.yml` stops at the monitoring role without them. So does it
+without an alert address (`SMTP_TO`, or `monitoring_alert_email`).
+
+To switch provider: edit that file, then
+`ansible-playbook -i inventories/<server> platform/ansible/host.yml --tags monitoring`.
+Some providers only accept mail from authorised IP addresses (Brevo answers
+`525 Unauthorized IP address`) — authorise the server's IP there first.
+
+On the server:
+
+```bash
+kit-alert --test                                   # send a test email
+journalctl -t msmtp -n 5                           # delivery log
+curl -s localhost:19999/api/v1/alarms | head       # active alerts
+kit-restarts --show                                # what the restart check would send now
+kit-egress-alerts --show                           # what the egress check would send now
+```
+
+The Netdata dashboard listens on `127.0.0.1:19999` only — see
+[`docs/connect-via-tunnel.md`](../../docs/connect-via-tunnel.md).
+
+## Security checks (`roles/security`)
+
+`kit-security` (platform/ops/security.py) runs as systemd timers
+(`security_schedule`; `security_checks: false` turns them all off). Each
+run is light on the server: lowest CPU and disk priority, at most 2 GB of
+memory, and the first thing the kernel stops under memory pressure
+(`Nice=19`, idle IO, `MemoryMax=2G`, `OOMScoreAdjust=500`). A run that
+fails is emailed (`OnFailure=`).
+
+Each run writes a report to `/var/log/kit/security/<UTC day>/` (copied off
+the server hourly with the logs; findings are the lines starting `! `) and
+emails what is new. A finding that lasts is repeated every
+`security_remind_hours` (24); a one-off event (a login, a port, a changed
+file) is sent once. The digest is emailed every week whatever it holds; the
+apps check each day it finds a problem.
+
+| Check | When | What it looks for |
+|---|---|---|
+| `watch` | hourly | programs running from `/tmp`, `/var/tmp`, `/dev/shm`, under a hidden name or from a deleted file; scripts fed to an interpreter from there; attack tools (the 2026 miner and dropper); programs, hidden executables and the 2026 intrusion's file names in any container's or the host's temporary folders; containers the kit did not start or that can reach the host; `/etc/ld.so.preload`; a second uid 0; a new listening port; an SSH login from a network not seen before (/24); a change to the login and start-up files (`security_watch_files`) |
+| `files` | daily | package files that differ from what the package installed (debsums); expected ones go in `security_debsums_ignore` |
+| `images` | weekly | flaws rated Critical or High that have a fix, in every image in use, by app and publisher (Grype, pinned and checked against its sha256); a full list on the first run of each month |
+| `apps` | daily | each app's server errors and slowness over the last day, in 10-minute periods; emailed only when the bad periods add up to 30 min, counting only visitors the edge never refused (`security_apps`) |
+| `digest` | weekly | requests refused at the edge (filters, unknown names, rate limits) with the top addresses and paths, server errors per app, what the report-only CSP would block (per site, directive and origin), SSH failures and bans, refused outbound connections, the week's findings |
+
+The first `watch` learns what is normal (ports, SSH networks, files) without
+reporting it. A change you made (host.yml run, new login location) is reported
+once and then remembered.
+
+```bash
+kit-security watch --show        # what it would report now; sends and remembers nothing
+systemctl list-timers 'kit-security-*'
+ls /var/log/kit/security/$(date -u +%F)/
+```
+
+## Updates (`roles/updates`)
+
+Security updates are installed once a month in a fixed window, then the
+server reboots only if an update needs it, and an email lists what changed.
+Ubuntu's own daily install is off, so nothing changes between windows; the
+package lists still refresh daily. Held packages (Docker, Netdata) are left
+alone. Moving a pinned version: [`docs/upgrades.md`](../../docs/upgrades.md).
+
+| Setting | Default | What |
+|---|---|---|
+| `updates_enabled` | true | The monthly window's timer |
+| `updates_schedule` | `Sun *-*-01..07 04:00:00 Africa/Kigali` | First Sunday of the month, 04:00 Kigali. A window missed while the server was off is skipped |
+| `updates_reboot` | true | Reboot in the window when an update requires it. false: emails "reboot needed" and waits for you |
+
+Five minutes after an update reboot, `kit-update-after-boot` emails that the
+server is back, with `kit status`. A failed run is emailed too.
+
+On the server:
+
+```bash
+kit-update now                     # the same run at once, for an urgent fix (reboots if needed and allowed)
+cat /var/lib/kit-update/last.log   # the last run's output
+```

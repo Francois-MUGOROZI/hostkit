@@ -1,0 +1,85 @@
+# Outgoing mail for alerts: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS,
+# SMTP_FROM, SMTP_TLS (starttls | tls), and SMTP_TO: where alerts go. Any
+# provider — edit the file on the server and re-run the role to switch.
+# Never in git (the backup keeps it).
+
+monitoring_smtp_env_file: "{{ root_dir | default('/root') }}/infra/smtp.env"
+# Where alerts go when the file has no SMTP_TO (e.g. a test server).
+monitoring_alert_email: ""
+
+# Netdata: host + per-container metrics with history, its stock alerts (RAM,
+# swap, CPU, disk space, unhealthy containers) and health.d/kit-alerts.conf.
+# Dashboard on 127.0.0.1 only — open it through an SSH tunnel.
+monitoring_netdata: true
+monitoring_netdata_version: "2.12.2"
+monitoring_netdata_port: 19999
+# Disk the metric history may use (tier 0 = per-second, ~2 weeks).
+monitoring_netdata_tier0_size: "512MiB"
+
+# Backups (roles/backup): email at once when a run fails, and alert when the
+# last success is older than this many hours (0 = no age alert).
+monitoring_backup_alert_on_failure: true
+monitoring_backup_state_file: /var/lib/kit-backup/last-success
+monitoring_backup_max_age_hours: 26
+# The hourly log copy (roles/backup, backup_logs): alert when its last
+# success is older than this many hours (0 = no alert).
+monitoring_logs_state_file: /var/lib/kit-backup/logs-success
+monitoring_logs_max_age_hours: "{{ 6 if backup_logs | default(false) and backup_timer_enabled | default(true) else 0 }}"
+
+# Resource spikes and unusual behaviour, emailed by Netdata when they start
+# and when they end. Set well above a normal week on prod (7 days to
+# 2026-10-27, deploys included): the busiest container used 17 % of a core
+# over 15 minutes, the server sent at most 3.7 Mbit/s over 10 minutes, and the
+# anomaly rate stayed under 0.3 % over 10 minutes. 0 switches one off.
+# A container above this % of one CPU core for 15 minutes (a miner takes
+# whole cores).
+monitoring_container_cpu_percent: 50
+# The server sending more than this many Mbit/s for 10 minutes (data being
+# copied out; the nightly backup sends far less).
+monitoring_sent_mbit: 20
+# Netdata's anomaly detection learns how every metric normally behaves; this
+# is the % of them behaving unlike that, over 10 minutes.
+monitoring_anomaly_percent: 2
+
+# Each running app's own traffic (its nginx access log) charted by Netdata:
+# requests by status, response times, per app, to look at when something is
+# wrong. No email from it: the daily apps check (roles/security) reports
+# errors and slowness that lasted. Netdata's stock web_log alerts are off.
+monitoring_web: true
+
+# External uptime checks (UptimeRobot), so "the server is down" is noticed
+# from outside it. Off until the API key (Main API key) is on the server as
+# UPTIMEROBOT_API_KEY=... in the key file, never in git. Then the account's
+# monitors named "<inventory_hostname>: ..." are kept equal to the list:
+# missing ones are created, unlisted ones deleted; others are left alone.
+monitoring_uptime: false
+# The URLs: by default every app's `uptime:` (app.yml, rendered into
+# inventories/<server>/rendered/model.yml); set a list to override.
+monitoring_uptime_checks: "{{ kit_uptime_checks | default([]) }}"
+monitoring_uptime_key_file: "{{ root_dir | default('/root') }}/infra/uptimerobot.env"
+# Seconds between checks; 300 is the free plan's minimum.
+monitoring_uptime_interval: 300
+# false on copies of a server (rehearsals): same name, same list, real account.
+monitoring_uptime_sync: true
+
+# Netdata is core: under memory pressure the kernel kills an app before it
+# and keeps this much memory for it (systemd OOMScoreAdjust= / MemoryLow=),
+# so alerts still go out when memory runs out.
+monitoring_netdata_oom_score_adj: -900
+monitoring_netdata_memory_min: 256M
+
+# Email when Docker restarts a container that stopped on its own (a crash, or
+# killed at its memory limit): name, exit codes, memory kill, restart count.
+# Deploys and `docker restart` are not reported. One email per container per
+# throttle period at most; a crash loop shows as a growing count.
+monitoring_restart_alerts: true
+monitoring_restart_check_every: 5min
+monitoring_restart_alert_throttle_minutes: 60
+
+# Email when a container tries a new outbound connection the egress allowlist
+# refuses (firewall_egress_mode enforce) or would refuse (log): container,
+# destination, attempts. One email per container and destination per throttle
+# period. On whenever egress control is on.
+monitoring_egress_alerts: "{{ firewall_egress_mode | default('off') != 'off' }}"
+monitoring_egress_check_every: 5min
+monitoring_egress_alert_throttle_hours: 24

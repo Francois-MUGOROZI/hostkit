@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Check for containers Docker restarted on its own
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ monitoring_restart_check_every }}
+
+[Install]
+WantedBy=timers.target

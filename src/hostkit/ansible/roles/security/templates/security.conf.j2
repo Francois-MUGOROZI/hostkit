@@ -1,0 +1,14 @@
+# Rendered by Ansible (roles/security) — edit the inventory, not this file.
+REPORT_DIR="{{ security_report_dir }}"
+STATE_DIR="{{ security_state_dir }}"
+STACKS_DIR="{{ root_dir | default('/root') }}/stacks"
+REMIND_HOURS="{{ security_remind_hours }}"
+WATCH_FILES="{{ security_watch_files | join(' ') }}"
+DEBSUMS_IGNORE="{{ security_debsums_ignore | join(' ') }}"
+GRYPE="/usr/local/bin/grype"
+GRYPE_DB_DIR="/var/cache/kit-security/grype"
+SEVERITIES="{{ security_severities | join(' ') }}"
+NGINX_LOG_DIR="/var/log/nginx"
+{% for k, v in security_apps.items() %}
+APPS_{{ k | upper }}="{{ v }}"
+{% endfor %}
