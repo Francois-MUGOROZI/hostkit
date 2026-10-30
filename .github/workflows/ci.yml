@@ -1,0 +1,57 @@
+# hostkit's own checks on every pull request and push to main: shellcheck,
+# ansible-lint, the test suite, and the built wheel installed on its own
+# (empty HOME, minimal PATH) rendering and validating the example.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.9.13"
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Pinned by commit: a moved tag cannot change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        run: pipx install "uv==$UV_VERSION"
+      - name: shellcheck, ansible-lint, Python compiles
+        run: scripts/lint.sh
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        run: pipx install "uv==$UV_VERSION"
+      - name: Tests
+        run: uv run --locked pytest -q
+
+  wheel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        run: pipx install "uv==$UV_VERSION"
+      - name: The wheel on its own (AC2, AC3)
+        run: scripts/wheel-check.sh
