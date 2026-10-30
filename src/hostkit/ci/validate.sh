@@ -151,7 +151,7 @@ check_edge() {
     # The test network takes a free subnet when the edge's own is taken locally
     # (KIT_EDGE_TEST_SUBNET forces one).
     if ! (python3 "$HERE/edge-test/edge-test.py" --config "$inv/rendered/config/edge/nginx" \
-         --image "$(edge_image "$inv")" --subnet "${KIT_EDGE_TEST_SUBNET:-auto}" "${args[@]}") >"$out"; then
+         --image "$(edge_image "$inv")" --subnet "${KIT_EDGE_TEST_SUBNET:-auto}" ${args[@]+"${args[@]}"}) >"$out"; then
       echo "BAD  $inv: the edge test did not run"; rc=1
     elif diff -u "$inv/edge-responses.txt" "$out"; then
       echo "ok   $inv"

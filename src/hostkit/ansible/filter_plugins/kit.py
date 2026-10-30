@@ -441,7 +441,11 @@ class Model:
             if "@sha256:" not in self.s["edge"][key]:
                 self.err(f"edge.{key}", "pin the image by digest (tag@sha256:…)")
         for key in enabled:
-            if "@sha256:" not in self.s["services"]["engines"].get(key, {}).get("image", "@sha256:"):
+            image = self.s["services"]["engines"].get(key, {}).get("image", "@sha256:")
+            if not image:
+                self.err(f"kit.services.engines.{key}.image", "required: hostkit ships no default image for "
+                         f"{key} (see docs/services.md for the options)")
+            elif "@sha256:" not in image:
                 self.err(f"services.engines.{key}.image", "pin the image by digest (tag@sha256:…)")
         if not self.s["edge"].get("acme_email"):
             self.err("kit.edge.acme_email", "required")

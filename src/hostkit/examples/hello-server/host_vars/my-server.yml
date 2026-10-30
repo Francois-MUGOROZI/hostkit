@@ -1,5 +1,10 @@
-# Settings for my-server. Every default is in platform/defaults.yml (the
-# platform: edge, services, apps) and the roles' defaults/main.yml (the host).
+# Settings for my-server. Every default is in hostkit's defaults.yml (the
+# platform: edge, services, apps) and the roles' defaults/main.yml (the host);
+# `hostkit path` shows where they are.
+
+# The hostkit version this server is operated with: deploy, host, bootstrap
+# and rebuild stop when another version runs them.
+hostkit_version: "0.1.0"
 ansible_python_interpreter: /usr/bin/python3
 root_dir: /srv/platform
 base_timezone: Etc/UTC
@@ -18,7 +23,7 @@ ssh_admin_keys:
 # <root_dir>/infra/registry-<host>.env (USER=, TOKEN=). Empty: public images only.
 docker_registries: []
 
-# The platform on this server (platform/defaults.yml, changed key by key).
+# The platform on this server (hostkit's defaults.yml, changed key by key).
 kit:
   edge:
     acme_email: ops@example.com
