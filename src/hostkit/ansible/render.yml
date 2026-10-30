@@ -1,6 +1,6 @@
-# Writes inventories/<server>/rendered/ — run after changing platform/,
+# Writes <server-folder>/rendered/ — run after changing hostkit (a new version),
 # the server's kit: settings or any apps/*/app.yml, and commit the result:
-#   ansible-playbook -i inventories/<server> platform/ansible/render.yml
+#   hostkit render <server-folder>
 # Local only (nothing connects to the server). Needs Docker.
 - name: Render the server's configuration
   hosts: all

@@ -4,13 +4,13 @@
 # password login off. After this, host.yml and deploy.yml reach it as root by
 # key, like any other server.
 #
-#   ansible-playbook -i inventories/<server> platform/ansible/bootstrap.yml \
+#   hostkit bootstrap <server-folder> \
 #     -e ansible_host=<ip> [-e bootstrap_user=<given user>] [-e ansible_port=<port>]
 #
 # A machine with things already on it (a web server on 80/443, Docker with
 # containers, another web server package) is reported and left alone: nothing
 # here removes anything. A server the kit already runs (/etc/kit.conf) skips
-# the contract checks. platform/ops/rebuild.sh runs this for you.
+# the contract checks. hostkit rebuild runs this for you.
 
 - name: Contract and takeover (with the login we were given)
   hosts: all

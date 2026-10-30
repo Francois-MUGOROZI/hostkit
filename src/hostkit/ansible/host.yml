@@ -1,5 +1,5 @@
 # Host-level setup for every server in the chosen inventory:
-#   ansible-playbook -i inventories/<server> platform/ansible/host.yml [--check --diff]
+#   hostkit host <server-folder> [--check --diff] [--tags <role>]
 - name: Host baseline
   hosts: all
   gather_facts: true

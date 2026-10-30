@@ -1,13 +1,12 @@
-# One server on DigitalOcean for the platform kit — the adapter
-# platform/ops/rebuild.sh uses (`--create digitalocean`). Every provider
-# adapter has the same inputs (name, size, region, SSH keys) and outputs (ip,
-# user, port); everything after the machine exists is provider-agnostic
-# (platform/ansible/bootstrap.yml onwards).
+# One server on DigitalOcean — the adapter `hostkit rebuild --create
+# digitalocean` uses. Every provider adapter has the same inputs (name, size,
+# region, SSH keys) and outputs (ip, user, port); everything after the machine
+# exists is provider-agnostic (ansible/bootstrap.yml onwards).
 #
-# One Terraform workspace per server name, so several servers share this
-# folder: terraform workspace select -or-create <name>. The API token comes
-# from DIGITALOCEAN_TOKEN. The machine gets only the SSH keys; Ansible does
-# the rest (no cloud-init).
+# hostkit copies this file into <server-folder>/.hostkit/terraform/ and runs
+# it there, so each server has its own state. The API token comes from
+# DIGITALOCEAN_TOKEN. The machine gets only the SSH keys; Ansible does the
+# rest (no cloud-init).
 
 terraform {
   required_version = ">= 1.6"
@@ -22,7 +21,7 @@ terraform {
 provider "digitalocean" {}
 
 variable "name" {
-  description = "Droplet name (also the Terraform workspace)"
+  description = "Droplet name"
   type        = string
 }
 
