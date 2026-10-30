@@ -4,17 +4,19 @@
 # The same path whatever the machine is: created here by a provider adapter,
 # made in a provider's portal, or handed over.
 #
-#   rebuild.sh -i inventories/<server> MACHINE MODE [options]
+#   hostkit rebuild <server-folder> MACHINE MODE [options]
 #
 #   MACHINE  --create digitalocean [--name N] [--size S] [--region R] [--tag T]
+#                                   [--replace]
 #            --address <ip> [--user <given user>] [--port <ssh port>]
 #   MODE     --from-backup <host>   restore that host's latest backup (a rebuild)
 #            --fresh                no backup: a new server (its env files must
 #                                   be filled in; the command lists them)
 #   options  --secrets-from <user@host:port>  copy the backup's secrets from
 #                                   another server instead of typing them (tests)
-#            (neither: the backup host's section of the repository's .env,
-#             see .env.example; else they are typed)
+#            (neither: the backup host's section of the secrets file,
+#             $HOSTKIT_SECRETS, default ~/.config/hostkit/secrets.env;
+#             else they are typed)
 #            --isolate              cut the server off the internet between
 #                                   restore fetch and start (a copy of real data)
 #            --password-file <f>    first login's password, for a machine that
@@ -30,18 +32,25 @@
 #   7. check-server.sh
 #   8. the DNS change list
 # Backups are turned back on only at the end, by hand, once DNS has moved:
-#   ansible-playbook -i <inventory> platform/ansible/host.yml --tags backup
+#   hostkit host <server-folder> --tags backup
+#
+# --create keeps the machine's Terraform state beside the server folder
+# (<server-folder>/.hostkit/terraform/, which git must ignore). It refuses when
+# that state still holds a machine (refreshed first, so one deleted elsewhere
+# is forgotten): use --address, or --replace to rebuild it on purpose.
 #
 # Needs: ansible, ssh (ssh-copy-id), terraform + doctl (--create digitalocean),
 # dig. Secrets are never printed, and stored on this machine only in the
-# gitignored .env, if you keep them there.
+# secrets file, if you keep them there.
 
 set -euo pipefail
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-cd "$REPO"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+HOSTKIT_HOME="${HOSTKIT_HOME:-$(dirname "$HERE")}"
+PB="$HOSTKIT_HOME/ansible"
+SECRETS="${HOSTKIT_SECRETS:-$HOME/.config/hostkit/secrets.env}"
 
 INV="" CREATE="" ADDRESS="" GIVEN_USER=root PORT=22 MODE="" BACKUP_HOST="" SECRETS_FROM="" ISOLATE=false
-PASSWORD_FILE="" NAME="" SIZE="s-4vcpu-8gb" REGION="fra1" TAGS=()
+PASSWORD_FILE="" NAME="" SIZE="s-4vcpu-8gb" REGION="fra1" TAGS=() REPLACE=false
 while [ $# -gt 0 ]; do
   case "$1" in
     -i) INV="${2%/}"; shift 2 ;;
@@ -58,11 +67,12 @@ while [ $# -gt 0 ]; do
     --size) SIZE="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
     --tag) TAGS+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    --replace) REPLACE=true; shift ;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done
-[ -d "$INV" ] || { echo "-i inventories/<server> is required" >&2; exit 2; }
+[ -d "$INV" ] || { echo "a server folder is required (hostkit rebuild <server-folder> …)" >&2; exit 2; }
 [ -n "$MODE" ] || { echo "--from-backup <host> or --fresh is required" >&2; exit 2; }
 { [ -n "$CREATE" ] || [ -n "$ADDRESS" ]; } || { echo "--create <provider> or --address <ip> is required" >&2; exit 2; }
 
@@ -73,7 +83,7 @@ OUT="${KIT_REBUILD_OUT:-$INV/.rebuild}"; mkdir -p "$OUT"
 
 # ---------------------------------------------------------------- 1. machine
 if [ -n "$CREATE" ]; then
-  [ "$CREATE" = digitalocean ] || { echo "no adapter for $CREATE (terraform/servers/)" >&2; exit 2; }
+  [ "$CREATE" = digitalocean ] || { echo "no adapter for $CREATE ($HOSTKIT_HOME/terraform/servers/)" >&2; exit 2; }
   NAME="${NAME:-$(basename "$INV")}"
   step "1. create $NAME on DigitalOcean ($SIZE, $REGION)"
   : "${KIT_DO_CONTEXT:?set KIT_DO_CONTEXT to the doctl context (account) to create in}"
@@ -92,12 +102,34 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
   done
   [ "${#fps[@]}" -gt 0 ] || { echo "none of ~/.ssh/*.pub is in that DigitalOcean account" >&2; exit 1; }
   tags=""; for t in ${TAGS[@]+"${TAGS[@]}"}; do tags="${tags:+$tags,}\"$t\""; done
-  tf=(terraform -chdir=terraform/servers/digitalocean)
+  # The machine's state lives beside the server folder, never in hostkit's
+  # install folder and never shared with another server.
+  STATE="$INV/.hostkit/terraform"
+  if git -C "$INV" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+     && ! git -C "$INV" check-ignore -q .hostkit/; then
+    echo "$INV/.hostkit/ is not ignored by git: add .hostkit/ to .gitignore (it holds Terraform state)" >&2; exit 2
+  fi
+  mkdir -p "$STATE"
+  cp "$HOSTKIT_HOME/terraform/servers/digitalocean/main.tf" "$STATE/main.tf"
+  tf=(terraform -chdir="$STATE")
+  tfvars=(-var "name=$NAME" -var "size=$SIZE" -var "region=$REGION"
+          -var "ssh_key_fingerprints=[$(IFS=,; echo "${fps[*]}")]" -var "tags=[$tags]")
   "${tf[@]}" init -input=false >/dev/null
-  "${tf[@]}" workspace select -or-create "$NAME" >/dev/null
-  "${tf[@]}" apply -input=false -auto-approve -var "name=$NAME" -var "size=$SIZE" -var "region=$REGION" \
-    -var "ssh_key_fingerprints=[$(IFS=,; echo "${fps[*]}")]" -var "tags=[$tags]" \
-    | tail -3
+  if [ -f "$STATE/terraform.tfstate" ]; then
+    # Forget a machine deleted elsewhere (e.g. test-server down), then refuse
+    # to touch one that still exists unless asked to.
+    "${tf[@]}" apply -refresh-only -input=false -auto-approve "${tfvars[@]}" >/dev/null
+    if "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; then
+      if [ "$REPLACE" = true ]; then
+        tfvars+=(-replace=digitalocean_droplet.server)
+      else
+        echo "a machine already exists for $INV ($("${tf[@]}" output -raw ip 2>/dev/null || echo "address unknown")):" \
+             "use --address <ip> to rebuild it in place, or --replace to destroy and recreate it" >&2
+        exit 2
+      fi
+    fi
+  fi
+  "${tf[@]}" apply -input=false -auto-approve "${tfvars[@]}" | tail -3
   ADDRESS="$("${tf[@]}" output -raw ip)"; GIVEN_USER="$("${tf[@]}" output -raw user)"; PORT="$("${tf[@]}" output -raw port)"
 fi
 step "   machine: $GIVEN_USER@$ADDRESS port $PORT"
@@ -125,7 +157,7 @@ export ANSIBLE_FORCE_COLOR=0
 
 # -------------------------------------------------------------- 2. bootstrap
 step "2. take over the machine (bootstrap.yml: contract, root by key, passwords off)"
-ansible-playbook "${AX[@]}" -e "bootstrap_user=$GIVEN_USER" platform/ansible/bootstrap.yml > "$OUT/bootstrap.log" 2>&1 \
+ansible-playbook "${AX[@]}" -e "bootstrap_user=$GIVEN_USER" "$PB/bootstrap.yml" > "$OUT/bootstrap.log" 2>&1 \
   || { grep -E "fatal|msg" "$OUT/bootstrap.log" | tail -5; echo "bootstrap stopped (nothing removed); full log: $OUT/bootstrap.log" >&2; exit 1; }
 ROOT=(ssh -p "$PORT" -o BatchMode=yes -o ServerAliveInterval=30 "root@$ADDRESS")
 
@@ -140,10 +172,10 @@ if [ "$MODE" = restore ]; then
       "tar -C / -cf - ${ROOT_DIR#/}/infra/backup.env ${ROOT_DIR#/}/infra/backup.restic-password" 2>/dev/null \
       | "${ROOT[@]}" 'umask 077; mkdir -p '"$ROOT_DIR"'/infra && tar -C / -xf -' 2>&1 | q
   else
-    # shellcheck source=platform/ops/backup-access.sh
-    . "$REPO/platform/ops/backup-access.sh"
-    if backup_access_from_env "$REPO/.env" "$BACKUP_HOST"; then
-      echo "  from .env ($BACKUP_HOST)"
+    # shellcheck source=backup-access.sh
+    . "$HERE/backup-access.sh"
+    if backup_access_from_env "$SECRETS" "$BACKUP_HOST"; then
+      echo "  from $SECRETS ($BACKUP_HOST)"
     else
       read -r -p "  restic repository (s3:https://…/bucket/prefix): " repo
       read -r -p "  region: " region
@@ -168,23 +200,23 @@ fi
 skip=monitoring,security; [ "$MODE" = fresh ] && skip=monitoring,security,backup
 step "4. host setup (host.yml; backups stay off until you turn them on, alerts come after the restore)"
 ansible-playbook "${AX[@]}" -e '{"backup_timer_enabled": false}' --skip-tags "$skip" \
-  platform/ansible/host.yml > "$OUT/host.log" 2>&1 || { tail -20 "$OUT/host.log"; exit 1; }
+  "$PB/host.yml" > "$OUT/host.log" 2>&1 || { tail -20 "$OUT/host.log"; exit 1; }
 grep -E "ok=" "$OUT/host.log" | tail -1
 
 if [ "$MODE" = restore ]; then
   # ------------------------------------------------------------ 5. restore
   step "5. restore $BACKUP_HOST's latest backup"
   "${ROOT[@]}" "set -a; . $ROOT_DIR/infra/backup.env; set +a; restic snapshots --host $BACKUP_HOST --tag kit-backup --latest 1 --compact 2>&1 | tail -3" 2>&1 | q
-  scp -q -P "$PORT" platform/ops/restore-server.sh "root@$ADDRESS:/usr/local/sbin/kit-restore"
-  scp -q -P "$PORT" platform/ops/kit.py "root@$ADDRESS:/usr/local/sbin/kit"
-  scp -q -P "$PORT" platform/ops/egress-lockdown.sh "root@$ADDRESS:/usr/local/sbin/kit-egress"
+  scp -q -P "$PORT" "$HERE/restore-server.sh" "root@$ADDRESS:/usr/local/sbin/kit-restore"
+  scp -q -P "$PORT" "$HERE/kit.py" "root@$ADDRESS:/usr/local/sbin/kit"
+  scp -q -P "$PORT" "$HERE/egress-lockdown.sh" "root@$ADDRESS:/usr/local/sbin/kit-egress"
   "${ROOT[@]}" "chmod 755 /usr/local/sbin/kit-restore /usr/local/sbin/kit /usr/local/sbin/kit-egress; printf 'ROOT_DIR=%s\n' $ROOT_DIR > /etc/kit.conf
     KIT_ROOT_DIR=$ROOT_DIR kit-restore fetch --host $BACKUP_HOST 2>&1" | q | grep -E "^kit-restore|Error|error" | tee "$OUT/fetch.log"
   # Alerts need the mail settings the fetch just restored, and Netdata comes
   # from the internet: set them up before any isolation.
   step "   alerts and security checks (host.yml --tags monitoring,security)"
   ansible-playbook "${AX[@]}" -e '{"monitoring_uptime_sync": false}' --tags monitoring,security \
-    platform/ansible/host.yml > "$OUT/monitoring.log" 2>&1 || { tail -20 "$OUT/monitoring.log"; exit 1; }
+    "$PB/host.yml" > "$OUT/monitoring.log" 2>&1 || { tail -20 "$OUT/monitoring.log"; exit 1; }
   grep -E "ok=" "$OUT/monitoring.log" | tail -1
   if [ "$ISOLATE" = true ]; then
     step "   isolating it from the internet (it now holds real data and real credentials)"
@@ -199,14 +231,14 @@ if [ "$MODE" = fresh ]; then
                echo "$ROOT_DIR/infra/backup.env"; } | grep . | sort -u \
     | "${ROOT[@]}" 'while read -r p; do [ -f "$p" ] || echo "$p"; done')"
   if [ -n "$missing" ]; then
-    echo "  env files to fill in first (names in inventories/<server>/apps/<app>/*.example):"; sed 's/^/    /' <<<"$missing"
-    echo "  then: ansible-playbook -i $INV -e ansible_host=$ADDRESS platform/ansible/host.yml"
-    echo "        ansible-playbook -i $INV -e ansible_host=$ADDRESS platform/ansible/deploy.yml"
+    echo "  env files to fill in first (names in $INV/apps/<app>/*.example):"; sed 's/^/    /' <<<"$missing"
+    echo "  then: hostkit host $INV -e ansible_host=$ADDRESS -e ansible_port=$PORT"
+    echo "        hostkit deploy $INV -e ansible_host=$ADDRESS -e ansible_port=$PORT"
     exit 3
   fi
 fi
 step "6. the repository's state (deploy.yml)"
-ansible-playbook "${AX[@]}" platform/ansible/deploy.yml > "$OUT/deploy.log" 2>&1 || echo "  deploy reported a problem (see $OUT/deploy.log; e.g. an app not healthy yet)"
+ansible-playbook "${AX[@]}" "$PB/deploy.yml" > "$OUT/deploy.log" 2>&1 || echo "  deploy reported a problem (see $OUT/deploy.log; e.g. an app not healthy yet)"
 grep -E "kit: |failed=" "$OUT/deploy.log" | tail -12
 
 # ------------------------------------------------------------------ 7. checks
@@ -215,7 +247,7 @@ h = json.load(sys.stdin)["_meta"]["hostvars"]; v = next(iter(h.values()))
 print(v.get("public_ip") or "")')"
 PUBLIC_IP="${PUBLIC_IP:-$ADDRESS}"
 step "7. every site, asked at $PUBLIC_IP (DNS is not used)"
-KIT_CHECK_INVENTORY="$INV" platform/ops/check-server.sh "$PUBLIC_IP" "$PORT" > "$OUT/check.txt" 2>&1 || true
+bash "$HERE/check-server.sh" -i "$INV" "$PUBLIC_IP" "$PORT" > "$OUT/check.txt" 2>&1 || true
 sed -n '/## sites/,/## ports/p' "$OUT/check.txt" | grep -v "^##" | awk '{printf "  %-42s %s %s\n", $1, $2, $3}'
 "${ROOT[@]}" 'kit status' 2>/dev/null | q | awk '$4 != "healthy" && $4 != "running"' | sed 's/^/  not healthy: /' || true
 
@@ -233,5 +265,5 @@ cat <<EOF
   Next, once the sites answer through DNS:
     - set ansible_host: $ADDRESS and ansible_port: $PORT in $INV/hosts.yml and commit
       (no role changes sshd's port: a server set to another port by hand is on $PORT now)
-    - turn backups on: ansible-playbook -i $INV platform/ansible/host.yml --tags backup
+    - turn backups on: hostkit host $INV --tags backup
 EOF

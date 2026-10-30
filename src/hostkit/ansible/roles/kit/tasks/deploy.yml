@@ -71,7 +71,7 @@
 
 - name: Pack everything for the server into it
   ansible.builtin.command:
-    argv: ["{{ role_path }}/files/bundle.sh", "{{ inventory_dir }}", "{{ kit_bundle.path }}"]
+    argv: [bash, "{{ role_path }}/files/bundle.sh", "{{ inventory_dir }}", "{{ kit_bundle.path }}"]
   delegate_to: localhost
   changed_when: false
   check_mode: false

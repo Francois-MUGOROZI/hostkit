@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 #
-# Sourced by rebuild.sh and check-backup-access.sh: a server's backup access
-# from the repository's .env (gitignored; layout in .env.example), one section
+# Sourced by rebuild.sh, operator-check.sh, fetch-logs.sh and
+# check-backup-access.sh: a server's backup access from the operator's secrets
+# file (outside any repository; layout in docs/secrets.env.example), one section
 # per server, named after its backup host in capitals with - and . as _:
 #   <HOST>_BACKUP_REPOSITORY  _BACKUP_REGION  _BACKUP_KEY_ID  _BACKUP_KEY
 #   <HOST>_BACKUP_RESTIC_PASSWORD

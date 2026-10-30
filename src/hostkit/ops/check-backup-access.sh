@@ -7,14 +7,16 @@
 # disk and no value is printed, only "same" / "DIFFERS" per value. Read-only:
 # the repository is listed, never changed. Runs on the operator's machine.
 #
-# Usage: check-backup-access.sh <ip> [ssh-port] [--env <backup host> [--ask-password]]
-#   --env           the values from that host's section of the repository's
-#                   .env (see .env.example) instead of typing them
+# Usage: hostkit check-backup-access <ip> [ssh-port] [--env <backup host> [--ask-password]]
+#   --env           the values from that host's section of the secrets file
+#                   ($HOSTKIT_SECRETS, default ~/.config/hostkit/secrets.env)
+#                   instead of typing them
 #   --ask-password  but type the restic password: checks your password
 #                   manager's copy against the server's
 
 set -euo pipefail
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SECRETS="${HOSTKIT_SECRETS:-$HOME/.config/hostkit/secrets.env}"
 
 ARGS=() FROM_ENV="" ASK_PASSWORD=false
 while [ $# -gt 0 ]; do
@@ -61,11 +63,11 @@ EOF
 )
 
 if [ -n "$FROM_ENV" ]; then
-  # shellcheck source=platform/ops/backup-access.sh
-  . "$REPO/platform/ops/backup-access.sh"
-  backup_access_from_env "$REPO/.env" "$FROM_ENV" \
-    || { echo "$REPO/.env lacks some of $FROM_ENV's backup access (see .env.example)" >&2; exit 2; }
-  echo "The backup's access from .env ($FROM_ENV)."
+  # shellcheck source=backup-access.sh
+  . "$HERE/backup-access.sh"
+  backup_access_from_env "$SECRETS" "$FROM_ENV" \
+    || { echo "$SECRETS lacks some of $FROM_ENV's backup access (see docs/secrets.env.example)" >&2; exit 2; }
+  echo "The backup's access from $SECRETS ($FROM_ENV)."
   if $ASK_PASSWORD; then read -r -s -p "  restic password, from your password manager: " restic_pw; echo; fi
 elif [ -t 0 ]; then
   echo "The backup's access, from your password manager (nothing is stored or shown):"

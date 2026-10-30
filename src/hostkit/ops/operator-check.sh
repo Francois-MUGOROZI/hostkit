@@ -3,22 +3,23 @@
 # Is this machine ready to operate a server? Read-only checks, run on the
 # operator's machine (docs/operators.md):
 #   - the tools this repository's commands need;
-#   - the server's backup access in the repository's .env (names only, no
+#   - the server's backup access in the secrets file (names only, no
 #     value is printed);
 #   - root login over SSH with a key, and Ansible reaching the server.
 #
-# Usage: platform/ops/operator-check.sh -i inventories/<server>
+# Usage: hostkit operator-check <server-folder>
 
 set -uo pipefail
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SECRETS="${HOSTKIT_SECRETS:-$HOME/.config/hostkit/secrets.env}"
 INV=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -i) INV="$2"; shift 2 ;;
-    *) echo "usage: $0 -i inventories/<server>" >&2; exit 2 ;;
+    *) echo "usage: hostkit operator-check <server-folder>" >&2; exit 2 ;;
   esac
 done
-[ -n "$INV" ] || { echo "usage: $0 -i inventories/<server>" >&2; exit 2; }
+[ -n "$INV" ] || { echo "usage: hostkit operator-check <server-folder>" >&2; exit 2; }
 
 bad=0
 ok() { printf '  ok       %s\n' "$*"; }
@@ -35,7 +36,7 @@ else no "ansible-core $v (2.16 or newer)"; fi
 if ansible-galaxy collection list community.general 2>/dev/null | grep -q '^community.general'; then
   ok "community.general collection"
 else
-  no "community.general (ansible-galaxy collection install -r platform/ansible/requirements.yml)"
+  no "community.general (reinstall hostkit: its ansible package carries it)"
 fi
 
 hosts="$(ansible-inventory -i "$INV" --list 2>/dev/null | python3 -c '
@@ -45,14 +46,14 @@ for name, v in d.get("_meta", {}).get("hostvars", {}).items():
     print(name, v.get("ansible_host", name), v.get("ansible_port", 22), v.get("backup_host") or name)')"
 [ -n "$hosts" ] || { no "hosts in $INV"; exit 1; }
 
-# shellcheck source=platform/ops/backup-access.sh
-. "$REPO/platform/ops/backup-access.sh"
+# shellcheck source=backup-access.sh
+. "$HERE/backup-access.sh"
 while read -r name address port backup_host; do
   echo "Server $name ($address:$port)"
-  if backup_access_from_env "$REPO/.env" "$backup_host"; then
-    ok "backup access for $backup_host in .env (prove it opens the backup: check-backup-access.sh)"
+  if backup_access_from_env "$SECRETS" "$backup_host"; then
+    ok "backup access for $backup_host in $SECRETS (prove it opens the backup: hostkit check-backup-access)"
   else
-    no "backup access for $backup_host in .env (from the password manager; layout in .env.example)"
+    no "backup access for $backup_host in $SECRETS (from the password manager; layout in docs/secrets.env.example)"
   fi
   key="$(ssh -n -v -o BatchMode=yes -o ConnectTimeout=10 -p "$port" "root@$address" true 2>&1 \
     | sed -nE 's/.*Server accepts key: ([^ ]+).*/\1/p' | tail -1)"

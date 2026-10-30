@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #
 # Downloads a server's logs for a range of days from its backup repository
-# (the hourly kit-logs snapshots, platform/ops/logs.sh), to read with zgrep
+# (the hourly kit-logs snapshots, ops/logs.sh), to read with zgrep
 # or any tool, also when the server itself is gone. Runs on the operator's
 # machine with Docker (restic runs in its official image). The access comes
-# from the repository's .env (see .env.example); nothing is typed or shown.
+# from the secrets file ($HOSTKIT_SECRETS, default
+# ~/.config/hostkit/secrets.env); nothing is typed or shown.
 # Read-only: the repository is not locked or changed.
 #
-# Usage: platform/ops/fetch-logs.sh <backup host> <from YYYY-MM-DD> [<to YYYY-MM-DD>] [--out <dir>]
-#   --out  default _workspace/logs/<backup host> (gitignored). Logs hold
+# Usage: hostkit fetch-logs <backup host> <from YYYY-MM-DD> [<to YYYY-MM-DD>] [--out <dir>]
+#   --out  default ${XDG_STATE_HOME:-~/.local/state}/hostkit/logs/<backup host>. Logs hold
 #          visitors' addresses and whatever the apps print: delete them once
 #          the analysis is done.
 #
@@ -23,7 +24,8 @@
 #       zgrep -h '"POST / ' out/nginx/shop.access.log-*
 
 set -euo pipefail
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SECRETS="${HOSTKIT_SECRETS:-$HOME/.config/hostkit/secrets.env}"
 RESTIC_IMAGE="restic/restic:0.16.4"
 
 ARGS=() OUT=""
@@ -37,16 +39,16 @@ done
 HOST="${ARGS[0]:?usage: $0 <backup host> <from YYYY-MM-DD> [<to YYYY-MM-DD>] [--out <dir>]}"
 FROM="${ARGS[1]:?usage: $0 <backup host> <from YYYY-MM-DD> [<to YYYY-MM-DD>] [--out <dir>]}"
 TO="${ARGS[2]:-$FROM}"
-OUT="${OUT:-$REPO/_workspace/logs/$HOST}"
+OUT="${OUT:-${XDG_STATE_HOME:-$HOME/.local/state}/hostkit/logs/$HOST}"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/kit-fetch-logs/$HOST"
 mkdir -p "$OUT" "$CACHE"
 chmod 700 "$OUT"
 
-# shellcheck source=platform/ops/backup-access.sh
-. "$REPO/platform/ops/backup-access.sh"
+# shellcheck source=backup-access.sh
+. "$HERE/backup-access.sh"
 repo="" region="" key_id="" key_secret="" restic_pw=""   # set by backup_access_from_env
-backup_access_from_env "$REPO/.env" "$HOST" \
-  || { echo "$REPO/.env lacks some of $HOST's backup access (see .env.example)" >&2; exit 2; }
+backup_access_from_env "$SECRETS" "$HOST" \
+  || { echo "$SECRETS lacks some of $HOST's backup access (see docs/secrets.env.example)" >&2; exit 2; }
 # Passed to the container by name only, so no value is on a command line.
 export RESTIC_REPOSITORY="$repo" AWS_DEFAULT_REGION="$region" AWS_ACCESS_KEY_ID="$key_id" \
   AWS_SECRET_ACCESS_KEY="$key_secret" RESTIC_PASSWORD="$restic_pw"
