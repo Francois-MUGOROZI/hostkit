@@ -20,7 +20,22 @@ edge:
   container_names: {}
   nginx_image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
   caddy_image: caddy:2-alpine@sha256:86deaf5e3d3408a6ccec08fbb79989783dd26e206ae10bcf78a801dc8c9ab794
-  acme_email: ""                         # required: Let's Encrypt account contact
+  # What terminates TLS in front of nginx (docs/edge.md):
+  #   caddy  Caddy gets each site's certificate from Let's Encrypt on first use
+  #   proxy  another proxy in front (a CDN, a tunnel, a load balancer) sends
+  #          plain HTTP to port 80; only trusted_proxies may connect
+  #   certs  nginx serves certificate files you supply (edge.certs)
+  tls: caddy
+  # Addresses (CIDR) of the proxies in front of this server, trusted to say who
+  # the visitor is (X-Forwarded-For) and which scheme they used. Required for
+  # proxy; with caddy or certs, for a CDN in front.
+  trusted_proxies: []
+  # certs: one entry per certificate, files relative to <root_dir>/infra/certs/
+  # (symlinks followed, e.g. certbot's live/). Every site's hosts must be
+  # covered by one entry; a deploy copies them and reloads nginx.
+  #   - {hosts: [example.com, "*.example.com"], cert: example.com/fullchain.pem, key: example.com/privkey.pem}
+  certs: []
+  acme_email: ""                         # required with tls: caddy (Let's Encrypt account contact)
   acme_ca: https://acme-v02.api.letsencrypt.org/directory
   # IPv6 needs Docker's own IPv6 networking first; publishing [::] without it
   # hides every IPv6 visitor's address behind the bridge gateway.
