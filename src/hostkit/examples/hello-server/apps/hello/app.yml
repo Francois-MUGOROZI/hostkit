@@ -1,0 +1,15 @@
+# A minimal app: one site, one service, and a database the kit creates.
+project: hello
+
+sites:
+  - hosts: [hello.example.com]
+    uptime: /
+    routes:
+      /: {service: hello-web}
+
+needs:
+  postgres:
+    services: [hello-web]
+    database: hello
+    user: hello_app
+    env: [{file: .env, url: DATABASE_URL}]

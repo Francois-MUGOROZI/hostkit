@@ -1,0 +1,86 @@
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, curl]
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Look for Docker's signing key
+  ansible.builtin.stat:
+    path: /etc/apt/keyrings/docker.asc
+  register: docker_key
+
+# Only when missing: get_url re-checks the URL even when the file exists,
+# which fails on a server without internet access (a locked-down rehearsal).
+- name: Add Docker's signing key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+  when: not docker_key.stat.exists
+
+- name: Add Docker's package repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/docker.list
+    content: >
+      deb [arch={{ 'arm64' if ansible_facts.architecture == 'aarch64' else 'amd64' }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu {{ ansible_facts.distribution_release }} stable
+    mode: "0644"
+  register: docker_repo
+
+# The packages are held: a new pin in defaults is applied only because the
+# hold may be changed here (apt refuses otherwise), and the hold stays.
+- name: Install Docker at the pinned versions
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    allow_change_held_packages: true
+    install_recommends: false
+    update_cache: "{{ docker_repo.changed }}"
+
+- name: Hold the Docker packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item.split('=')[0] }}"
+    selection: hold
+  loop: "{{ docker_packages }}"
+  when: docker_hold_packages
+
+- name: Write the Docker daemon config
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ docker_daemon_config | to_nice_json }}\n"
+    mode: "0644"
+  when: docker_daemon_config | length > 0
+  notify: Restart Docker
+
+- name: Keep Docker running and enabled
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Registry login helper
+  ansible.builtin.copy:
+    src: kit-registry-login.py
+    dest: /usr/local/sbin/kit-registry-login
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Log in to the image registries (read-only tokens from {{ docker_registry_dir }})
+  ansible.builtin.command:
+    argv: "{{ ['kit-registry-login', '--dir', docker_registry_dir] + (['--adopt'] if docker_registry_adopt else []) + docker_registries }}"
+  register: docker_registry_login
+  changed_when: "'logged in' in docker_registry_login.stdout or 'adopted' in docker_registry_login.stdout"
+  failed_when: false
+  when: docker_registries | length > 0 and not ansible_check_mode
+
+- name: Registries without a token yet
+  ansible.builtin.debug:
+    msg: >-
+      {{ docker_registry_login.stdout_lines | select('search', 'missing|FAILED') | list }} —
+      put the token on the server: ssh <server> 'umask 077; cat > {{ docker_registry_dir }}/registry-<host>.env'
+      (USER=..., TOKEN=...), then rerun --tags docker.
+  when: docker_registry_login.stdout is defined and docker_registry_login.stdout is search('missing|FAILED')

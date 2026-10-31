@@ -1,0 +1,15 @@
+{
+  "postgres": {
+    "app_dir": "/srv/platform/apps/hello",
+    "database": "hello",
+    "env": [
+      {
+        "file": ".env",
+        "url": "DATABASE_URL"
+      }
+    ],
+    "host": "data-postgres",
+    "service": "data-postgres",
+    "user": "hello_app"
+  }
+}

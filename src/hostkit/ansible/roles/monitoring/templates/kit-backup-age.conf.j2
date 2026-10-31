@@ -1,0 +1,36 @@
+# Rendered by Ansible (roles/monitoring): the off-box copies must have
+# succeeded recently.
+{% if monitoring_backup_max_age_hours | int > 0 %}
+
+# The nightly backup, within the last {{ monitoring_backup_max_age_hours }} hours.
+ template: kit_backup_age
+       on: filecheck.file_modification_time_ago
+chart labels: file_path={{ monitoring_backup_state_file }}
+    class: Errors
+     type: Backup
+component: kit-backup
+     calc: $mtime_ago / 3600
+    units: hours
+    every: 10m
+     warn: $this > {{ monitoring_backup_max_age_hours }}
+     crit: $this > {{ monitoring_backup_max_age_hours | int * 2 }}
+     info: hours since the last successful off-box backup
+       to: sysadmin
+{% endif %}
+{% if monitoring_logs_max_age_hours | int > 0 %}
+
+# The hourly log copy, within the last {{ monitoring_logs_max_age_hours }} hours (kit-logs; see journalctl -u kit-logs).
+ template: kit_logs_age
+       on: filecheck.file_modification_time_ago
+chart labels: file_path={{ monitoring_logs_state_file }}
+    class: Errors
+     type: Backup
+component: kit-logs
+     calc: $mtime_ago / 3600
+    units: hours
+    every: 10m
+     warn: $this > {{ monitoring_logs_max_age_hours }}
+     crit: $this > {{ monitoring_logs_max_age_hours | int * 4 }}
+     info: hours since the logs were last copied off the server
+       to: sysadmin
+{% endif %}

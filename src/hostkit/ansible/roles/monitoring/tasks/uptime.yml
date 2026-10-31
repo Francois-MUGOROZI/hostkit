@@ -1,0 +1,91 @@
+# External uptime checks: this server's UptimeRobot monitors follow
+# monitoring_uptime_checks (API v3). Runs on the server, where the key lives.
+# Every call carries the key, so they are no_log; the summary task says what
+# changed. The free plan allows 10 API calls a minute, hence the pauses.
+
+- name: Read the UptimeRobot API key on the server
+  ansible.builtin.slurp:
+    src: "{{ monitoring_uptime_key_file }}"
+  register: monitoring_uptime_key_raw
+  no_log: true
+
+- name: Parse it
+  vars:
+    key: "{{ monitoring_uptime_key_raw.content | b64decode | regex_search('(?m)^UPTIMEROBOT_API_KEY=[\"\\']?([^\"\\'\\s]+)', '\\1') | first }}"
+  ansible.builtin.set_fact:
+    monitoring_uptime_headers:
+      Authorization: "Bearer {{ key }}"
+    monitoring_uptime_prefix: "{{ inventory_hostname }}: "
+  no_log: true
+
+- name: Read the account's alert contacts
+  ansible.builtin.uri:
+    url: https://api.uptimerobot.com/v3/user/alert-contacts
+    headers: "{{ monitoring_uptime_headers }}"
+  register: monitoring_uptime_contacts
+  check_mode: false
+  no_log: true
+
+- name: Find the one for the alert address
+  ansible.builtin.set_fact:
+    monitoring_uptime_contact_ids: "{{ monitoring_uptime_contacts.json | selectattr('value', 'equalto', monitoring_alert_to) | map(attribute='id') | list }}"
+
+- name: Require an UptimeRobot alert contact for the alert address
+  ansible.builtin.assert:
+    that: monitoring_uptime_contact_ids | length > 0
+    fail_msg: "No UptimeRobot alert contact for {{ monitoring_alert_to }} — add it in the UptimeRobot dashboard."
+    quiet: true
+
+# One page is enough: the free plan allows 50 monitors.
+- name: List the account's monitors
+  ansible.builtin.uri:
+    url: https://api.uptimerobot.com/v3/monitors?limit=200
+    headers: "{{ monitoring_uptime_headers }}"
+  register: monitoring_uptime_monitors
+  check_mode: false
+  no_log: true
+
+- name: Compare them with this server's list
+  vars:
+    owned: "{{ monitoring_uptime_monitors.json.data | selectattr('friendlyName', 'match', monitoring_uptime_prefix | regex_escape) | list }}"
+  ansible.builtin.set_fact:
+    monitoring_uptime_create: "{{ monitoring_uptime_checks | difference(owned | map(attribute='url')) }}"
+    monitoring_uptime_delete: "{{ owned | rejectattr('url', 'in', monitoring_uptime_checks) | list }}"
+
+- name: Say what changes
+  ansible.builtin.debug:
+    msg:
+      create: "{{ monitoring_uptime_create }}"
+      delete: "{{ monitoring_uptime_delete | map(attribute='url') | list }}"
+  changed_when: monitoring_uptime_create or monitoring_uptime_delete
+
+- name: Create the missing monitors
+  ansible.builtin.uri:
+    url: https://api.uptimerobot.com/v3/monitors
+    method: POST
+    headers: "{{ monitoring_uptime_headers }}"
+    body_format: json
+    body:
+      type: HTTP
+      friendlyName: "{{ monitoring_uptime_prefix }}{{ item | regex_replace('^https?://', '') | regex_replace('/$', '') }}"
+      url: "{{ item }}"
+      interval: "{{ monitoring_uptime_interval | int }}"
+      timeout: 30
+      followRedirections: true
+      assignedAlertContacts:
+        - { alertContactId: "{{ monitoring_uptime_contact_ids | first | int }}", threshold: 0, recurrence: 0 }
+    status_code: 201
+  loop: "{{ monitoring_uptime_create }}"
+  loop_control:
+    pause: 7
+  no_log: true
+
+- name: Delete the monitors no longer listed
+  ansible.builtin.uri:
+    url: "https://api.uptimerobot.com/v3/monitors/{{ item.id }}"
+    method: DELETE
+    headers: "{{ monitoring_uptime_headers }}"
+  loop: "{{ monitoring_uptime_delete }}"
+  loop_control:
+    pause: 7
+  no_log: true

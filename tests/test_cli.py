@@ -1,0 +1,460 @@
+"""Tests for the `hostkit` command (src/hostkit/cli.py) and the parts of the
+scripts it guards: the operation mapping, the version pin, the dev-build rule,
+secrets and Terraform state kept out of git, and the install folder never
+written to.
+
+  uv run pytest
+"""
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from hostkit import HOME, __version__, cli
+
+EXAMPLE = HOME / "examples" / "hello-server"
+
+
+def server(tmp_path, pin=None, extra=""):
+    """A minimal server folder, pinned to `pin` when given."""
+    folder = tmp_path / "srv"
+    (folder / "host_vars").mkdir(parents=True)
+    (folder / "hosts.yml").write_text("all:\n  hosts:\n    one:\n      ansible_host: 203.0.113.10\n")
+    body = (f'hostkit_version: "{pin}"\n' if pin else "") + extra
+    (folder / "host_vars" / "one.yml").write_text(body)
+    return folder
+
+
+# ---------------------------------------------------------------- mapping
+
+@pytest.mark.parametrize("op,playbook", sorted(cli.PLAYBOOKS.items()))
+def test_playbook_operations_pass_extra_arguments_through(op, playbook):
+    extra = ["--check", "--diff", "-e", "kit_stacks=shop,edge", "--tags", "backup"]
+    assert cli.command(op, ["srv", *extra]) == [
+        "ansible-playbook", "-i", "srv", str(HOME / "ansible" / playbook), *extra]
+
+
+def test_folder_scripts_get_the_folder_as_i():
+    assert cli.command("rebuild", ["srv", "--fresh", "--address", "203.0.113.10"]) == [
+        "bash", str(HOME / "ops" / "rebuild.sh"), "-i", "srv", "--fresh", "--address", "203.0.113.10"]
+    assert cli.command("operator-check", ["srv"]) == ["bash", str(HOME / "ops" / "operator-check.sh"), "-i", "srv"]
+
+
+def test_other_scripts_get_their_arguments_unchanged():
+    for op, path in cli.SCRIPTS.items():
+        assert cli.command(op, ["a", "--b", "c"]) == ["bash", str(HOME / path), "a", "--b", "c"]
+    assert cli.command("validate", ["x", "y", "edge", "--update"]) == [
+        "bash", str(HOME / "ci" / "validate.sh"), "x", "y", "edge", "--update"]
+
+
+def test_every_mapped_file_is_shipped():
+    paths = [HOME / "ansible" / p for p in cli.PLAYBOOKS.values()]
+    paths += [HOME / p for p in [*cli.FOLDER_SCRIPTS.values(), *cli.SCRIPTS.values()]]
+    paths += [HOME / "ci" / "validate.sh", HOME / "ansible" / "ansible.cfg", HOME / "VERSION"]
+    assert [p for p in paths if not p.is_file()] == []
+
+
+def test_scripts_never_reach_siblings_through_the_old_layout_or_the_current_folder():
+    for f in [*(HOME / "ops").glob("*.sh"), HOME / "ci" / "validate.sh"]:
+        code = [ln for ln in f.read_text().splitlines() if not ln.lstrip().startswith("#")]
+        assert not [ln for ln in code if "platform/" in ln or "$REPO" in ln], f
+
+
+def test_validate_folders_are_the_arguments_that_are_not_checks():
+    assert cli.validate_folders(["a/b", "render", "edge", "--update", "c"]) == ["a/b", "c"]
+
+
+def test_unknown_operation_and_missing_folder_stop():
+    with pytest.raises(cli.Stop, match="unknown operation"):
+        cli.run(["frobnicate"])
+    with pytest.raises(cli.Stop, match="usage: hostkit deploy <server-folder>"):
+        cli.run(["deploy"])
+    with pytest.raises(cli.Stop, match="no such server folder"):
+        cli.run(["deploy", "/nonexistent/folder"])
+
+
+def test_child_environment_uses_hostkits_own_tools():
+    env = cli.child_env("0.1.0")
+    assert env["PATH"].split(os.pathsep)[0] == os.path.dirname(sys.executable)
+    assert env["ANSIBLE_CONFIG"] == str(HOME / "ansible" / "ansible.cfg")
+    assert Path(env["ANSIBLE_COLLECTIONS_PATH"], "ansible_collections", "community", "general").is_dir()
+    assert env["HOSTKIT_HOME"] == str(HOME) and env["HOSTKIT_BUILD"] == "0.1.0"
+
+
+# ------------------------------------------------------------ version pin
+
+def test_pin_is_read_from_host_vars(tmp_path):
+    assert cli.folder_pin(server(tmp_path, "0.1.0")) == "0.1.0"
+    assert cli.folder_pin(server(tmp_path / "b")) is None
+
+
+def test_pin_read_ignores_vault_tags(tmp_path):
+    folder = server(tmp_path, "0.1.0", extra="secret: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  6162\n")
+    assert cli.folder_pin(folder) == "0.1.0"
+
+
+def test_several_pins_are_refused(tmp_path):
+    folder = server(tmp_path, "0.1.0")
+    (folder / "host_vars" / "two.yml").write_text('hostkit_version: "0.2.0"\n')
+    with pytest.raises(cli.Stop, match="several hostkit_version"):
+        cli.folder_pin(folder)
+
+
+@pytest.mark.parametrize("op", sorted(cli.GUARDED))
+def test_mismatch_stops_operations_that_change_a_server(tmp_path, monkeypatch, op):
+    monkeypatch.delenv("HOSTKIT_ALLOW_VERSION_MISMATCH", raising=False)
+    folder = server(tmp_path, "9.9.9")
+    argv = [op, str(folder), "--check"]
+    with pytest.raises(cli.Stop) as e:
+        cli.check_folder(op, str(folder), argv)
+    msg = str(e.value)
+    assert "9.9.9" in msg and __version__ in msg
+    assert f"uvx --from {cli.SOURCE}@v9.9.9 hostkit {op} {folder} --check" in msg
+
+
+@pytest.mark.parametrize("op", ["render", "validate"])
+def test_mismatch_only_warns_for_render_and_validate(tmp_path, capsys, op):
+    folder = server(tmp_path, "9.9.9")
+    cli.check_folder(op, str(folder), [op, str(folder)])
+    assert "warning" in capsys.readouterr().err
+
+
+def test_mismatch_override_warns(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOSTKIT_ALLOW_VERSION_MISMATCH", "1")
+    folder = server(tmp_path, "9.9.9")
+    cli.check_folder("deploy", str(folder), ["deploy", str(folder)])
+    assert "HOSTKIT_ALLOW_VERSION_MISMATCH=1" in capsys.readouterr().err
+
+
+def test_matching_or_missing_pin_goes_ahead(tmp_path, capsys):
+    for folder in (server(tmp_path / "a", __version__), server(tmp_path / "b")):
+        cli.check_folder("deploy", str(folder), ["deploy", str(folder)])
+    assert capsys.readouterr().err == ""
+
+
+# -------------------------------------------------------------- dev build
+
+@pytest.mark.parametrize("record,dev", [
+    ({"url": "file:///src/hostkit", "dir_info": {"editable": True}}, True),
+    ({"url": "file:///src/hostkit", "dir_info": {}}, True),                       # local folder, not editable
+    ({"url": "file:///tmp/hostkit-0.1.0-py3-none-any.whl", "archive_info": {}}, False),  # a wheel file
+    ({"url": "ssh://git@github.com/x/hostkit", "vcs_info": {"vcs": "git", "requested_revision": "v0.1.0",
+                                                             "commit_id": "abc"}}, False),
+    (None, False),                                                                # from an index
+])
+def test_only_a_local_folder_counts_as_a_dev_build(record, dev):
+    assert (cli.dev_source(record) is not None) == dev
+
+
+def test_dev_version_names_the_source_commit(tmp_path, monkeypatch):
+    src = tmp_path / "checkout"
+    src.mkdir()
+    git = ["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    (src / "f").write_text("x")
+    subprocess.run([*git, "add", "f"], check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], check=True)
+    sha = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(cli, "install_record", lambda: {"url": src.as_uri(), "dir_info": {}})
+    assert cli.build_version() == f"{__version__}+dev.{sha}"
+    (src / "f").write_text("y")
+    assert cli.build_version() == f"{__version__}+dev.{sha}.dirty"
+    monkeypatch.setattr(cli, "install_record", lambda: {"url": "file:///w.whl", "archive_info": {}})
+    assert cli.build_version() == __version__
+
+
+@pytest.mark.parametrize("op", sorted(cli.GUARDED))
+def test_dev_build_stops_operations_that_change_a_server(monkeypatch, op):
+    monkeypatch.delenv("HOSTKIT_ALLOW_DEV", raising=False)
+    with pytest.raises(cli.Stop, match="dev build"):
+        cli.check_dev(op, "0.1.0+dev.abc1234")
+    cli.check_dev("render", "0.1.0+dev.abc1234")
+    cli.check_dev(op, "0.1.0")
+
+
+def test_dev_build_override_warns(monkeypatch, capsys):
+    monkeypatch.setenv("HOSTKIT_ALLOW_DEV", "1")
+    cli.check_dev("deploy", "0.1.0+dev.abc1234.dirty")
+    assert "HOSTKIT_ALLOW_DEV=1" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- secrets
+
+def git_repo_with(tmp_path, name):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    f = repo / name
+    f.write_text("X_BACKUP_KEY='k'\n")
+    return repo, f
+
+
+def test_a_secrets_file_tracked_by_git_is_refused(tmp_path, monkeypatch):
+    repo, f = git_repo_with(tmp_path, "secrets.env")
+    monkeypatch.setenv("HOSTKIT_SECRETS", str(f))
+    cli.check_secrets()  # present but untracked: fine
+    subprocess.run(["git", "-C", str(repo), "add", "secrets.env"], check=True)
+    with pytest.raises(cli.Stop, match="tracked by git"):
+        cli.run(["fetch-logs", "one", "2026-10-30"])
+
+
+def test_a_missing_secrets_file_is_not_an_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOSTKIT_SECRETS", str(tmp_path / "absent.env"))
+    cli.check_secrets()
+
+
+# ------------------------------------------- rebuild --create and its state
+
+STUBS = {
+    # doctl: the account holds the test key.
+    "doctl": 'echo "$STUB_FP"\n',
+    # terraform: logs its arguments; `state list` shows a machine when the
+    # stub state says so; a real apply "fails" so the run stops right there.
+    "terraform": textwrap.dedent('''\
+        echo "$*" >> "$STUB_LOG"
+        case "$*" in
+          *"state list"*) [ -f "$STUB_DIR/has-machine" ] && echo digitalocean_droplet.server; exit 0 ;;
+          *"output -raw ip"*) echo 203.0.113.9; exit 0 ;;
+          *"state show"*) printf '    name                 = "%s"\n' "$(cat "$STUB_DIR/machine-name" 2>/dev/null || echo srv)"; exit 0 ;;
+          *-refresh-only*) exit 0 ;;
+          *" apply "*) echo applied >> "$STUB_LOG"; exit 1 ;;
+        esac
+        exit 0
+        '''),
+}
+
+
+@pytest.fixture
+def rebuild_env(tmp_path):
+    """A server folder inside a git repo and stubbed doctl/terraform; returns
+    (folder, run, log)."""
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    for name, body in STUBS.items():
+        (stub / name).write_text("#!/bin/sh\n" + body)
+        (stub / name).chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(home / ".ssh" / "id")], check=True)
+    fp = subprocess.run(["ssh-keygen", "-lf", str(home / ".ssh" / "id.pub"), "-E", "md5"],
+                        capture_output=True, text=True).stdout.split()[1].removeprefix("MD5:")
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    folder = server(repo)
+    log = tmp_path / "terraform.log"
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOME=str(home), STUB_FP=fp,
+               STUB_LOG=str(log), STUB_DIR=str(stub), KIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
+               HOSTKIT_HOME=str(HOME))
+
+    def run(*args, env_extra=None):
+        return subprocess.run(["bash", str(HOME / "ops" / "rebuild.sh"), "-i", str(folder), "--create",
+                               "digitalocean", "--fresh", *args], env={**env, **(env_extra or {})},
+                              capture_output=True, text=True)
+    return folder, run, log, stub
+
+
+def test_state_folder_must_be_ignored_by_git(rebuild_env):
+    folder, run, log, _ = rebuild_env
+    r = run()
+    assert r.returncode == 2 and ".hostkit/ is not ignored by git" in r.stderr
+    assert not log.exists()
+
+
+def test_a_new_server_gets_its_own_state_beside_the_folder(rebuild_env):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    r = run()
+    calls = log.read_text()
+    assert (folder / ".hostkit" / "terraform" / "main.tf").is_file()
+    assert "workspace" not in calls and "-refresh-only" not in calls and "applied" in calls
+    assert "already exists" not in r.stderr
+
+
+def test_an_existing_machine_is_refused(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    r = run()
+    assert r.returncode == 2 and "droplet srv already exists" in r.stderr and "203.0.113.9" in r.stderr
+    calls = log.read_text()
+    assert "-refresh-only" in calls and "applied" not in calls
+
+
+def test_a_machine_deleted_elsewhere_is_forgotten(rebuild_env):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    r = run()
+    calls = log.read_text()
+    assert "-refresh-only" in calls and "applied" in calls and "already exists" not in r.stderr
+
+
+def test_replace_rebuilds_an_existing_machine_on_purpose(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    run("--replace")
+    assert "-replace=digitalocean_droplet.server" in log.read_text()
+
+
+# ------------------------------------------------ read-only install folder
+
+def snapshot(root):
+    return {str(p): p.stat().st_mtime_ns for p in Path(root).rglob("*")}
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="render needs Docker")
+def test_render_writes_nothing_inside_a_read_only_install(tmp_path):
+    pkg = tmp_path / "install"
+    shutil.copytree(HOME, pkg / "hostkit", ignore=shutil.ignore_patterns("__pycache__"))
+    for p in [pkg, *pkg.rglob("*")]:
+        p.chmod(p.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    before = snapshot(pkg)
+    work = tmp_path / "work"
+    shutil.copytree(EXAMPLE, work / "hello")
+    env = dict(os.environ, PYTHONPATH=str(pkg))
+    try:
+        for op in (["render", "hello"], ["validate", "hello", "render", "keepalive"]):
+            r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *op],
+                               cwd=work, env=env, capture_output=True, text=True)
+            assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+        assert snapshot(pkg) == before
+    finally:
+        for p in [pkg, *pkg.rglob("*")]:
+            p.chmod(p.stat().st_mode | stat.S_IWUSR)
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="the edge test needs Docker")
+def test_edge_test_args_paths_are_relative_to_the_server_folder(tmp_path):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    compose = folder / "apps" / "hello" / "compose.yml"
+    # The real container gets no env files from the edge test: drop them.
+    compose.write_text(compose.read_text().replace("    env_file:\n      - ${APP_DIR}/.env\n", ""))
+    (folder / "edge-test.args").write_text("--real apps/hello/compose.yml:hello-web\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    r = subprocess.run(["bash", str(HOME / "ci" / "validate.sh"), str(folder), "edge", "--update"],
+                       cwd=elsewhere, env=cli.child_env(__version__), capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    assert "did not run" not in r.stdout
+
+
+def test_the_child_replaces_the_command(tmp_path, monkeypatch):
+    folder = server(tmp_path, __version__)
+    seen = {}
+    monkeypatch.setattr(cli, "build_version", lambda: __version__)
+    monkeypatch.setattr(cli.os, "execvpe", lambda f, argv, env: seen.update(f=f, argv=argv, env=env))
+    cli.run(["render", str(folder), "--check"])
+    assert seen["argv"] == cli.command("render", [str(folder), "--check"]) and seen["f"] == "ansible-playbook"
+    assert seen["env"]["HOSTKIT_BUILD"] == __version__
+
+
+def test_ctrl_c_reaches_the_child_and_its_status_is_kept(tmp_path):
+    script = tmp_path / "slow.sh"
+    script.write_text("trap 'echo interrupted; exit 7' INT\necho ready\nsleep 30 >/dev/null & wait\n")
+    code = ("import sys; from hostkit import cli; "
+            f"cli.SCRIPTS['test-server'] = {str(script)!r}; sys.argv = ['hostkit', 'test-server']; cli.main()")
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == "ready"
+    p.send_signal(signal.SIGINT)
+    out, _ = p.communicate(timeout=10)
+    assert "interrupted" in out and p.returncode == 7
+
+
+@pytest.mark.parametrize("op", sorted(cli.GUARDED))
+def test_run_refuses_a_dev_build_for_operations_that_change_a_server(tmp_path, monkeypatch, op):
+    monkeypatch.delenv("HOSTKIT_ALLOW_DEV", raising=False)
+    monkeypatch.setenv("HOSTKIT_SECRETS", str(tmp_path / "absent.env"))
+    monkeypatch.setattr(cli, "install_record", lambda: {"url": tmp_path.as_uri(), "dir_info": {"editable": True}})
+    monkeypatch.setattr(cli.os, "execvpe", lambda *a: pytest.fail(f"{op} ran a dev build"))
+    folder = server(tmp_path, __version__)
+    with pytest.raises(cli.Stop, match="dev build"):
+        cli.run([op, str(folder)])
+
+
+def manifest_version(tmp_path, env):
+    """Evaluates the deploy role's `kit manifest` version argument the way the
+    deploy does, with playbook_dir beside a VERSION file."""
+    import yaml
+    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "kit" / "tasks" / "deploy.yml").read_text())
+    task = next(t for t in tasks if t.get("name", "").startswith("Record what was deployed"))
+    expr = task["ansible.builtin.command"]["argv"][2]
+    (tmp_path / "ansible").mkdir(exist_ok=True)
+    (tmp_path / "VERSION").write_text((HOME / "VERSION").read_text())
+    pb = tmp_path / "ansible" / "v.yml"
+    pb.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
+                                   "tasks": [{"ansible.builtin.debug": {"msg": "V=" + expr}}]}]))
+    r = subprocess.run([os.path.join(os.path.dirname(sys.executable), "ansible-playbook"), str(pb)],
+                       env={**cli.child_env("unused"), **env}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-1500:]
+    return next(ln.split('"V=')[1].rstrip('"') for ln in r.stdout.splitlines() if '"V=' in ln)
+
+
+def test_manifest_records_the_build_or_the_shipped_version(tmp_path):
+    assert manifest_version(tmp_path, {"HOSTKIT_BUILD": ""}) == __version__
+    assert manifest_version(tmp_path, {"HOSTKIT_BUILD": "0.1.0+dev.abc1234.dirty"}) == "0.1.0+dev.abc1234.dirty"
+
+
+def test_state_copied_from_another_server_is_never_touched(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    (stub / "machine-name").write_text("original-server")
+    for extra in ([], ["--replace"]):
+        r = run(*extra)
+        assert r.returncode == 2 and "holds droplet original-server" in r.stderr and "another server folder" in r.stderr
+    assert "applied" not in log.read_text() and "-replace=" not in log.read_text()
+
+
+def test_a_read_only_install_does_not_break_a_second_create(rebuild_env, tmp_path):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    ro = tmp_path / "ro-install"
+    shutil.copytree(HOME / "terraform", ro / "terraform")
+    shutil.copytree(HOME / "ops", ro / "ops")
+    for p in [ro, *ro.rglob("*")]:
+        p.chmod(p.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    try:
+        for _ in range(2):
+            r = run(env_extra={"HOSTKIT_HOME": str(ro)})
+            assert "Permission denied" not in r.stderr, r.stderr
+        assert log.read_text().count("applied") == 2
+        assert (folder / ".hostkit" / "terraform" / "main.tf").stat().st_mode & 0o777 == 0o644
+    finally:
+        for p in [ro, *ro.rglob("*")]:
+            p.chmod(p.stat().st_mode | stat.S_IWUSR)
+
+
+def test_check_backup_access_runs_under_the_systems_bash(tmp_path):
+    """The laptop side runs under /bin/bash (3.2 on macOS); the comparison
+    script it sends (with its associative array) runs on the server's bash."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "ssh").write_text('#!/bin/sh\ncat > "$STUB_IN"; for a; do last=$a; done; printf "%s" "$last" > "$STUB_CMD"\n')
+    (stub / "ssh").chmod(0o755)
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text("".join(f"MY_SERVER_BACKUP_{k}='{v}'\n" for k, v in
+                               [("REPOSITORY", "s3:x"), ("REGION", "r"), ("KEY_ID", "i"), ("KEY", "k"),
+                                ("RESTIC_PASSWORD", "p")]))
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_SECRETS=str(secrets),
+               STUB_IN=str(tmp_path / "in"), STUB_CMD=str(tmp_path / "cmd"))
+    r = subprocess.run(["/bin/bash", str(HOME / "ops" / "check-backup-access.sh"), "203.0.113.10", "22",
+                        "--env", "my-server"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "in").read_text() == "s3:x\nr\ni\nk\np\n"
+    assert (tmp_path / "cmd").read_text().startswith("bash -c ")

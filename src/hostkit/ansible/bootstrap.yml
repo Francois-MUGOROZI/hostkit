@@ -1,0 +1,118 @@
+# Takes over a machine once, however it was obtained (Terraform, a provider's
+# portal, handed over): checks it meets the server contract, waits out
+# first-boot package updates, gives the admin keys root login and turns
+# password login off. After this, host.yml and deploy.yml reach it as root by
+# key, like any other server.
+#
+#   hostkit bootstrap <server-folder> \
+#     -e ansible_host=<ip> [-e bootstrap_user=<given user>] [-e ansible_port=<port>]
+#
+# A machine with things already on it (a web server on 80/443, Docker with
+# containers, another web server package) is reported and left alone: nothing
+# here removes anything. A server the kit already runs (/etc/kit.conf) skips
+# the contract checks. hostkit rebuild runs this for you.
+
+- name: Contract and takeover (with the login we were given)
+  hosts: all
+  gather_facts: false
+  become: "{{ bootstrap_user | default('root') != 'root' }}"
+  vars:
+    # The login the machine came with (root, or a provider's user with sudo).
+    ansible_user: "{{ bootstrap_user | default('root') }}"
+    # The server contract. A server's host_vars may ask for more
+    # (bootstrap_min_ram_mb, bootstrap_min_disk_gb); these are the floors.
+    bootstrap_os: {distribution: Ubuntu, version: "24.04", architecture: x86_64}
+    bootstrap_ram_mb: "{{ bootstrap_min_ram_mb | default(1900) }}"
+    bootstrap_disk_gb: "{{ bootstrap_min_disk_gb | default(20) }}"
+    bootstrap_web_packages: [nginx, apache2, caddy, lighttpd, haproxy, traefik]
+  tasks:
+    - name: Wait until the machine answers
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Facts
+      ansible.builtin.setup:
+        gather_subset: [min, hardware, mounts]
+
+    - name: Is it already a kit server?
+      ansible.builtin.stat:
+        path: /etc/kit.conf
+      register: bootstrap_ours
+
+    - name: What is already on it
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "listening: $(ss -ltnH '( sport = :80 or sport = :443 )' | awk '{print $4}' | tr '\n' ' ')"
+        if command -v docker >/dev/null; then
+          echo "containers: $(docker ps -aq 2>/dev/null | wc -l)"
+        else
+          echo "containers: 0"
+        fi
+        for p in {{ bootstrap_web_packages | join(' ') }}; do
+          dpkg-query -W -f '${Status}\n' "$p" 2>/dev/null | grep -q 'install ok installed' && printf 'package: %s\n' "$p"
+        done
+        true
+      args:
+        executable: /bin/bash
+      register: bootstrap_found
+      changed_when: false
+      when: not bootstrap_ours.stat.exists
+
+    - name: Check the contract (nothing has been changed yet)
+      ansible.builtin.assert:
+        that: bootstrap_problems | length == 0
+        fail_msg: "This machine does not meet the server contract — left as it was: {{ bootstrap_problems }}"
+        quiet: true
+      vars:
+        bootstrap_root_free_gb: >-
+          {{ ((ansible_facts.mounts | selectattr('mount', 'equalto', '/') | first).size_available / 1024**3) | round(1) }}
+        bootstrap_problems: >-
+          {{ ([] if ansible_facts.distribution == bootstrap_os.distribution
+                     and ansible_facts.distribution_version == bootstrap_os.version
+               else ['OS is ' ~ ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version
+                     ~ ', the kit needs ' ~ bootstrap_os.distribution ~ ' ' ~ bootstrap_os.version])
+             + ([] if ansible_facts.architecture == bootstrap_os.architecture
+                else ['architecture ' ~ ansible_facts.architecture ~ ', the images are ' ~ bootstrap_os.architecture])
+             + ([] if ansible_facts.memtotal_mb >= bootstrap_ram_mb | int
+                else [ansible_facts.memtotal_mb ~ ' MB RAM, this server needs ' ~ bootstrap_ram_mb])
+             + ([] if bootstrap_root_free_gb | float >= bootstrap_disk_gb | float
+                else [bootstrap_root_free_gb ~ ' GB free on /, this server needs ' ~ bootstrap_disk_gb])
+             + (bootstrap_found.stdout_lines | select('match', '^listening: \\S') | list)
+             + (bootstrap_found.stdout_lines | select('match', '^containers: [1-9]') | list)
+             + (bootstrap_found.stdout_lines | select('match', '^package: ') | list) }}
+      when: not bootstrap_ours.stat.exists
+
+    - name: Admin keys are set (password login is about to be turned off)
+      ansible.builtin.assert:
+        that: ssh_admin_keys | default([]) | length > 0
+        fail_msg: Set ssh_admin_keys (public keys) in the server's host_vars first.
+        quiet: true
+
+    - name: Wait for first-boot provisioning and package updates (they hold the package lock)
+      ansible.builtin.shell: |
+        set -o pipefail
+        cloud-init status --wait >/dev/null 2>&1 || true
+        for _ in $(seq 1 120); do
+          fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1 || exit 0
+          sleep 5
+        done
+        echo "package lock still held after 10 minutes" >&2; exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Root login by key for the admin keys; password login off
+      ansible.builtin.include_role:
+        name: ssh
+
+    - name: Apply SSH changes now (the next play logs in as root by key)
+      ansible.builtin.meta: flush_handlers
+
+- name: Root by key works
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_user: root
+  tasks:
+    - name: Log in as root with the admin key
+      ansible.builtin.ping:

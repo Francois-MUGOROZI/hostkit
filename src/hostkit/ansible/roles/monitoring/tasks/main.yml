@@ -1,0 +1,313 @@
+# Tagged uptime too: `host.yml --tags uptime` needs the alert address.
+- name: Read the outgoing-mail settings on the server
+  ansible.builtin.slurp:
+    src: "{{ monitoring_smtp_env_file }}"
+  register: monitoring_smtp_raw
+  no_log: true
+  tags: [uptime]
+
+- name: Parse them
+  ansible.builtin.set_fact:
+    monitoring_smtp: "{{ dict(monitoring_smtp_raw.content | b64decode | regex_findall('(?m)^(SMTP_[A-Z]+)=[\"\\']?(.*?)[\"\\']?\\s*$')) }}"
+  no_log: true
+  tags: [uptime]
+
+- name: Check every outgoing-mail setting is there
+  ansible.builtin.assert:
+    that: monitoring_smtp[item] | default('') | length > 0
+    fail_msg: "{{ item }} is missing in {{ monitoring_smtp_env_file }}"
+    quiet: true
+  loop: [SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM]
+
+- name: Where alerts go (SMTP_TO in the mail settings, else monitoring_alert_email)
+  ansible.builtin.set_fact:
+    monitoring_alert_to: "{{ monitoring_smtp.SMTP_TO | default('', true) or monitoring_alert_email }}"
+  tags: [uptime]
+
+- name: Require an alert address
+  ansible.builtin.assert:
+    that: monitoring_alert_to | length > 0
+    fail_msg: Set SMTP_TO in {{ monitoring_smtp_env_file }} (or monitoring_alert_email for this server).
+    quiet: true
+  tags: [uptime]
+
+- name: Which age checks apply
+  ansible.builtin.set_fact:
+    monitoring_age_checks: "{{ monitoring_backup_max_age_hours | int > 0 or monitoring_logs_max_age_hours | int > 0 }}"
+
+# --- Netdata (first: the mail config below is readable by its group) -------
+
+- name: Install Netdata
+  when: monitoring_netdata
+  block:
+    - name: Check for Netdata's signing key
+      ansible.builtin.stat:
+        path: /etc/apt/keyrings/netdata.asc
+      register: monitoring_netdata_key_file
+
+    # Only when missing: get_url re-checks the URL even when the file exists,
+    # which fails on a server without internet access (a locked-down rehearsal).
+    - name: Add Netdata's signing key
+      ansible.builtin.get_url:
+        url: https://repository.netdata.cloud/netdatabot.gpg.key
+        dest: /etc/apt/keyrings/netdata.asc
+        mode: "0644"
+      when: not monitoring_netdata_key_file.stat.exists
+
+    - name: Read the key's fingerprint
+      ansible.builtin.command: gpg --show-keys --with-colons /etc/apt/keyrings/netdata.asc
+      register: monitoring_netdata_key
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse a key that is not Netdata's published one
+      ansible.builtin.assert:
+        that: "'6E155DC153906B73765A74A99DD4A74CECFA8F4F' in monitoring_netdata_key.stdout"
+        fail_msg: The downloaded Netdata signing key does not match its published fingerprint.
+        quiet: true
+
+    - name: Add Netdata's stable repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/netdata.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: http://repository.netdata.cloud/repos/stable/{{ ansible_facts.distribution | lower }}/
+          Suites: {{ ansible_facts.distribution_release }}/
+          Signed-By: /etc/apt/keyrings/netdata.asc
+          By-Hash: Yes
+      register: monitoring_netdata_repo
+
+    # Held (below): without allow_change_held_packages apt refuses a new pin.
+    - name: Install Netdata at the pinned version
+      ansible.builtin.apt:
+        name: "netdata={{ monitoring_netdata_version }}*"
+        state: present
+        allow_change_held_packages: true
+        update_cache: "{{ monitoring_netdata_repo.changed }}"
+
+    - name: Hold it, so upgrades are deliberate
+      ansible.builtin.dpkg_selections:
+        name: netdata
+        selection: hold
+
+    - name: Let Netdata read container names and health from Docker
+      ansible.builtin.user:
+        name: netdata
+        groups: docker
+        append: true
+      notify: Restart Netdata
+
+    - name: Opt out of anonymous usage statistics
+      ansible.builtin.copy:
+        dest: /etc/netdata/.opt-out-from-anonymous-statistics
+        content: ""
+        mode: "0644"
+
+    - name: Write Netdata's settings, mail settings and the backup checks
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/netdata/{{ item.dest }}"
+        owner: root
+        group: netdata
+        mode: "0640"
+      loop:
+        - { src: netdata.conf.j2, dest: netdata.conf }
+        - { src: health_alarm_notify.conf.j2, dest: health_alarm_notify.conf }
+        - { src: kit-alerts.conf.j2, dest: health.d/kit-alerts.conf }
+        - { src: filecheck.conf.j2, dest: go.d/filecheck.conf, age_check: true }
+        - { src: kit-backup-age.conf.j2, dest: health.d/kit-backup-age.conf, age_check: true }
+      loop_control:
+        label: "{{ item.dest }}"
+      when: not (item.age_check | default(false)) or monitoring_age_checks
+      notify: Restart Netdata
+
+    - name: Remove the backup age checks when they are switched off
+      ansible.builtin.file:
+        path: "/etc/netdata/{{ item }}"
+        state: absent
+      loop: [go.d/filecheck.conf, health.d/kit-backup-age.conf]
+      when: not monitoring_age_checks
+      notify: Restart Netdata
+
+    - name: Each running app's traffic charted (nginx access logs); no web alerts
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/netdata/{{ item.dest }}"
+        owner: root
+        group: netdata
+        mode: "0640"
+      loop:
+        - { src: web_log.conf.j2, dest: go.d/web_log.conf }
+        # Replaces Netdata's stock health.d/web_log.conf: the daily apps check reports instead.
+        - { src: web_log-health.conf.j2, dest: health.d/web_log.conf }
+      loop_control:
+        label: "{{ item.dest }}"
+      when: monitoring_web
+      notify: Restart Netdata
+
+    - name: No web alerts when they are switched off
+      ansible.builtin.file:
+        path: "/etc/netdata/{{ item }}"
+        state: absent
+      loop: [go.d/web_log.conf, health.d/web_log.conf]
+      when: not monitoring_web
+      notify: Restart Netdata
+
+    - name: Create Netdata's drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/netdata.service.d
+        state: directory
+        mode: "0755"
+
+    # Restarts Netdata when it changes (no container is touched).
+    - name: Netdata is core under memory pressure
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/netdata.service.d/kit-core.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (roles/monitoring): alerts must still go out when
+          # memory runs out, so the kernel kills an app before Netdata.
+          [Service]
+          OOMScoreAdjust={{ monitoring_netdata_oom_score_adj }}
+          MemoryLow={{ monitoring_netdata_memory_min }}
+      register: monitoring_netdata_core
+
+    - name: Apply it
+      ansible.builtin.systemd_service:
+        name: netdata
+        daemon_reload: true
+        state: restarted
+      when: monitoring_netdata_core.changed and not ansible_check_mode
+
+    - name: Keep Netdata running
+      ansible.builtin.systemd_service:
+        name: netdata
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+# --- Mail ----------------------------------------------------------------
+
+- name: Install msmtp (sendmail-compatible SMTP client)
+  ansible.builtin.apt:
+    name: [msmtp, msmtp-mta, ca-certificates]
+    state: present
+    install_recommends: false
+
+- name: Write the SMTP client config
+  ansible.builtin.template:
+    src: msmtprc.j2
+    dest: /etc/msmtprc
+    owner: root
+    group: "{{ 'netdata' if monitoring_netdata else 'root' }}"
+    mode: "0640"
+  no_log: true
+  diff: false
+
+# --- Alerts from systemd units -------------------------------------------
+
+- name: Create the alert config directory
+  ansible.builtin.file:
+    path: /etc/kit-monitoring
+    state: directory
+    mode: "0755"
+
+- name: Write the alert settings
+  ansible.builtin.template:
+    src: alert.conf.j2
+    dest: /etc/kit-monitoring/alert.conf
+    mode: "0644"
+
+- name: Install the alert sender
+  ansible.builtin.copy:
+    src: kit-alert.sh
+    dest: /usr/local/sbin/kit-alert
+    mode: "0755"
+
+- name: Install the failure-report unit
+  ansible.builtin.template:
+    src: kit-alert@.service.j2
+    dest: /etc/systemd/system/kit-alert@.service
+    mode: "0644"
+  notify: Reload systemd
+
+# --- Containers Docker restarted on their own ------------------------------
+
+- name: Install the restart check
+  ansible.builtin.copy:
+    src: kit-restarts.sh
+    dest: /usr/local/sbin/kit-restarts
+    mode: "0755"
+
+- name: Its units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [kit-restarts.service, kit-restarts.timer]
+  register: monitoring_restart_units
+
+- name: Check every few minutes
+  ansible.builtin.systemd_service:
+    name: kit-restarts.timer
+    enabled: "{{ monitoring_restart_alerts }}"
+    state: "{{ 'started' if monitoring_restart_alerts else 'stopped' }}"
+    daemon_reload: "{{ monitoring_restart_units.changed }}"
+  when: not ansible_check_mode
+
+# --- Outbound connections the egress allowlist refuses ----------------------
+
+- name: Install the egress check
+  ansible.builtin.copy:
+    src: kit-egress-alerts.sh
+    dest: /usr/local/sbin/kit-egress-alerts
+    mode: "0755"
+
+- name: Its units (egress)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [kit-egress-alerts.service, kit-egress-alerts.timer]
+  register: monitoring_egress_units
+
+- name: Check for refused outbound connections every few minutes
+  ansible.builtin.systemd_service:
+    name: kit-egress-alerts.timer
+    enabled: "{{ monitoring_egress_alerts | bool }}"
+    state: "{{ 'started' if monitoring_egress_alerts | bool else 'stopped' }}"
+    daemon_reload: "{{ monitoring_egress_units.changed }}"
+  when: not ansible_check_mode
+
+- name: Create the backup unit's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/kit-backup.service.d
+    state: directory
+    mode: "0755"
+  when: monitoring_backup_alert_on_failure
+
+- name: Email when a backup run fails
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/kit-backup.service.d/alert.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/monitoring).
+      [Unit]
+      OnFailure=kit-alert@%n.service
+  when: monitoring_backup_alert_on_failure
+  notify: Reload systemd
+
+- name: No backup failure email
+  ansible.builtin.file:
+    path: /etc/systemd/system/kit-backup.service.d/alert.conf
+    state: absent
+  when: not monitoring_backup_alert_on_failure
+  notify: Reload systemd
+
+# --- External uptime checks -----------------------------------------------
+
+- name: Sync the external uptime checks
+  ansible.builtin.import_tasks: uptime.yml
+  when: monitoring_uptime and monitoring_uptime_sync and monitoring_uptime_checks | length > 0
+  tags: [uptime]

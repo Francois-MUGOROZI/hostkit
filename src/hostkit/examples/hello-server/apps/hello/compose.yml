@@ -1,0 +1,16 @@
+# hello — a stand-in web service (answers with the request it received).
+# ${APP_DIR} is this app's folder on the server (env files, data).
+name: hello
+
+services:
+  hello-web:
+    image: traefik/whoami:v1.10
+    command: ["--port", "8080"]      # unprivileged port: the kit drops every capability
+    expose: ["8080"]
+    env_file:
+      - ${APP_DIR}/.env
+    healthcheck:
+      test: ["CMD", "/whoami", "--help"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -1,0 +1,31 @@
+# Settings for my-server. Every default is in hostkit's defaults.yml (the
+# platform: edge, services, apps) and the roles' defaults/main.yml (the host);
+# `hostkit path` shows where they are.
+
+# The hostkit version this server is operated with: deploy, host, bootstrap
+# and rebuild stop when another version runs them.
+hostkit_version: "0.1.0"
+ansible_python_interpreter: /usr/bin/python3
+root_dir: /srv/platform
+base_timezone: Etc/UTC
+
+# Who may log in as root (public keys; key only, no passwords).
+ssh_admin_keys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourOwnPublicKey you@laptop
+
+# Alerts (roles/monitoring): needs <root_dir>/infra/smtp.env on the server.
+# Optional: outside checks that notice when the whole server is down
+# (UptimeRobot free plan; needs its API key on the server). Leave unset for none.
+# monitoring_uptime_checks:
+#   - https://example.com/
+
+# Private image registries, each with a read-only token in
+# <root_dir>/infra/registry-<host>.env (USER=, TOKEN=). Empty: public images only.
+docker_registries: []
+
+# The platform on this server (hostkit's defaults.yml, changed key by key).
+kit:
+  edge:
+    acme_email: ops@example.com
+  services:
+    enabled: [postgres, redis]

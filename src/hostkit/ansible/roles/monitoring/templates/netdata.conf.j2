@@ -1,0 +1,13 @@
+# Rendered by Ansible (roles/monitoring). Unset options keep Netdata's defaults.
+[global]
+    hostname = {{ inventory_hostname }}
+
+[db]
+    dbengine tier 0 retention size = {{ monitoring_netdata_tier0_size }}
+
+[web]
+    # Never on a public interface: reach it through an SSH tunnel.
+    bind to = 127.0.0.1:{{ monitoring_netdata_port }}
+
+[registry]
+    enabled = no

@@ -1,0 +1,120 @@
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    install_recommends: false
+
+- name: Allow the public ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: >-
+    {{ firewall_allow_tcp if not firewall_ssh_allow_from
+       else firewall_allow_tcp | reject('equalto', firewall_ssh_port | string) | list }}
+
+- name: SSH only from the listed sources
+  community.general.ufw:
+    rule: allow
+    port: "{{ firewall_ssh_port }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+  loop: "{{ firewall_ssh_allow_from }}"
+
+- name: No SSH from anywhere when sources are listed
+  community.general.ufw:
+    rule: allow
+    port: "{{ firewall_ssh_port }}"
+    proto: tcp
+    delete: true
+  when: firewall_ssh_allow_from | length > 0
+
+- name: Remove obsolete rules
+  community.general.ufw:
+    rule: "{{ item.rule }}"
+    from_ip: "{{ item.from_ip | default(omit) }}"
+    to_port: "{{ item.to_port | default(omit) }}"
+    proto: "{{ item.proto | default(omit) }}"
+    delete: true
+  loop: "{{ firewall_remove_rules }}"
+
+- name: Deny other incoming traffic and enable ufw
+  community.general.ufw:
+    state: enabled
+    direction: incoming
+    policy: deny
+
+- name: Install the Docker-aware rule script
+  ansible.builtin.copy:
+    src: kit-firewall.sh
+    dest: /usr/local/sbin/kit-firewall
+    owner: root
+    group: root
+    mode: "0700"
+  notify: Apply firewall rules
+
+- name: Create the rule config directory
+  ansible.builtin.file:
+    path: /etc/kit-firewall
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the blocklist
+  ansible.builtin.template:
+    src: blocklist.j2
+    dest: /etc/kit-firewall/blocklist
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply firewall rules
+
+- name: Write the egress settings
+  ansible.builtin.template:
+    src: egress.conf.j2
+    dest: /etc/kit-firewall/egress.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply firewall rules
+
+- name: Install the rule service
+  ansible.builtin.template:
+    src: kit-firewall.service.j2
+    dest: /etc/systemd/system/kit-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply firewall rules
+
+- name: Enable the rule service
+  ansible.builtin.systemd_service:
+    name: kit-firewall
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Install fail2ban
+  ansible.builtin.apt:
+    name: fail2ban
+    state: present
+    install_recommends: false
+  when: firewall_fail2ban
+
+- name: Write the fail2ban jails
+  ansible.builtin.template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload fail2ban
+  when: firewall_fail2ban
+
+- name: Keep fail2ban running
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    enabled: true
+    state: started
+  when: firewall_fail2ban and not ansible_check_mode

@@ -1,0 +1,25 @@
+# Exact package versions, so every server runs the same Docker as production
+# and an upgrade is a deliberate change here. These values are for Ubuntu
+# 24.04 (noble); change them together.
+docker_packages:
+  - docker-ce=5:28.4.0-1~ubuntu.24.04~noble
+  - docker-ce-cli=5:28.4.0-1~ubuntu.24.04~noble
+  - containerd.io=1.7.28-0~ubuntu.24.04~noble
+  - docker-compose-plugin=2.39.4-0~ubuntu.24.04~noble
+  - docker-buildx-plugin=0.28.0-0~ubuntu.24.04~noble
+# Held so a routine `apt upgrade` cannot change them.
+docker_hold_packages: true
+
+# Contents of /etc/docker/daemon.json. Empty = leave the file absent.
+# Changing it restarts Docker, which restarts every container.
+docker_daemon_config: {}
+
+# Image registries the server logs in to, each with a read-only token in
+# <docker_registry_dir>/registry-<host>.env (USER=, TOKEN=) — on the server
+# only (never in git), restored with the backup. One token may serve every
+# image owner on a registry.
+docker_registries: []
+docker_registry_dir: "{{ root_dir | default('/root') }}/infra"
+# An existing server already logged in without a file: write the file from
+# that login, so the token is in the backup.
+docker_registry_adopt: true

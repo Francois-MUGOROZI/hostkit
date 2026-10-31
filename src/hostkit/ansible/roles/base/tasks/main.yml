@@ -1,0 +1,96 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Time zone
+  community.general.timezone:
+    name: "{{ base_timezone }}"
+
+- name: Active swap
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: base_swap_active
+  changed_when: false
+  check_mode: false
+
+- name: Swap file
+  when: base_swap_gb | int > 0 and base_swap_active.stdout_lines | reject('equalto', base_swap_file) | list | length == 0
+  block:
+    - name: Create the swap file
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        fallocate -l {{ base_swap_gb | int }}G {{ base_swap_file | quote }} \
+          || dd if=/dev/zero of={{ base_swap_file | quote }} bs=1M count={{ base_swap_gb | int * 1024 }} status=none
+        chmod 600 {{ base_swap_file | quote }}
+        mkswap {{ base_swap_file | quote }} >/dev/null
+      args:
+        executable: /bin/bash
+        creates: "{{ base_swap_file }}"
+
+    - name: Only root reads it
+      ansible.builtin.file:
+        path: "{{ base_swap_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not ansible_check_mode       # not created yet in a dry run
+
+    - name: Used after every boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^{{ base_swap_file | regex_escape }}\s'
+        line: "{{ base_swap_file }} none swap sw 0 0"
+
+    - name: Turn it on
+      ansible.builtin.command: swapon {{ base_swap_file | quote }}
+      when: base_swap_file not in base_swap_active.stdout_lines
+      changed_when: true
+
+- name: Other swap is already active (left as it is)
+  ansible.builtin.debug:
+    msg: "Swap already active: {{ base_swap_active.stdout_lines | reject('equalto', base_swap_file) | join(', ') }}; no swap file added."
+  when: base_swap_gb | int > 0 and base_swap_active.stdout_lines | reject('equalto', base_swap_file) | list | length > 0
+
+- name: Swap only under real pressure
+  ansible.builtin.copy:
+    content: "# Managed by Ansible (roles/base).\nvm.swappiness = {{ base_swappiness | int }}\n"
+    dest: /etc/sysctl.d/60-kit-swap.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: base_swappiness_file
+  when: base_swap_gb | int > 0
+
+- name: Apply it now
+  ansible.builtin.command: sysctl -w vm.swappiness={{ base_swappiness | int }}
+  when: base_swap_gb | int > 0 and base_swappiness_file.changed
+  changed_when: true
+
+- name: Journal settings directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: How long and how much the journal keeps
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/60-kit.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/base).
+      [Journal]
+      Storage=persistent
+      SystemMaxUse={{ base_journal_max_use }}
+      MaxRetentionSec={{ base_journal_keep_days | int }}day
+  register: base_journal
+
+# Only the journal service restarts; nothing that writes to it is lost.
+- name: Apply them
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted
+  when: base_journal.changed and not ansible_check_mode

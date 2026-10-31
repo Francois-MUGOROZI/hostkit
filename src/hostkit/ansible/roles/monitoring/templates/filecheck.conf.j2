@@ -1,0 +1,11 @@
+# Rendered by Ansible (roles/monitoring).
+jobs:
+  - name: kit_backup
+    files:
+      include:
+{% if monitoring_backup_max_age_hours | int > 0 %}
+        - '{{ monitoring_backup_state_file }}'
+{% endif %}
+{% if monitoring_logs_max_age_hours | int > 0 %}
+        - '{{ monitoring_logs_state_file }}'
+{% endif %}

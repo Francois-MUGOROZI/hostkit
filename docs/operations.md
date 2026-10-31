@@ -1,0 +1,121 @@
+# Day-to-day operations
+
+How a change reaches a server, how to check one, and what to do about each
+email the kit sends. The commands and settings themselves are described in
+[the Ansible reference](../src/hostkit/ansible/README.md) (roles, deploy,
+the `kit` command, what runs when) and
+[the operations reference](../src/hostkit/ops/README.md) (the scripts).
+
+Commands run on your machine, unless marked "on the server". `<server-folder>`
+is the folder describing one server (for example `my-server`), kept in your own
+repository. `<server>` in an email subject or a script argument is the
+server's name (its backup host).
+
+
+## Making a change
+
+Nothing is edited on a server. A change is made in the server folder, in your repository:
+
+1. **A branch** from `main`.
+2. **The edit:** an app's `app.yml` or `compose.yml`, or the server's host_vars.
+3. **Render**, then read the real change in the rendered nginx, Caddy and
+   Compose files:
+   ```bash
+   hostkit render <server-folder>
+   git diff <server-folder>/rendered
+   ```
+   A typo in `app.yml` is ignored silently, so a change that renders nothing
+   did not take.
+4. **Check** what your CI should check: `hostkit validate <server-folder>`. When the edge should
+   answer differently (a new domain or route), record it with
+   `hostkit validate <server-folder> edge --update` and commit the result.
+5. **Preview** on the server, which changes nothing:
+   `hostkit deploy <server-folder> --check --diff`.
+6. **Apply.**
+   - Apps, the edge or the shared services: `hostkit deploy <server-folder>`.
+     `-e kit_stacks=<app>` restarts only that app's containers; files, the
+     edge reload and provisioning still cover the whole server.
+   - The host (firewall, alerts, backups, …): `hostkit host <server-folder> --tags <role>`.
+7. **Check it live:**
+   - `kit status` on the server;
+   - the sites themselves;
+   - the app's log;
+   - `kit drift`.
+8. **A pull request**, CI, then a squash merge, so `main` is what runs.
+
+The deploy refuses a `rendered/` that does not match the settings, and it
+refuses to delete an app's data without `-e kit_confirm_remove=<app>`.
+
+## Looking at a server
+
+On the server:
+
+```bash
+kit status                         # every container: state, health, restarts
+kit drift                          # what no longer matches the deployment
+kit lifecycle --plan               # what app states would do
+kit-security watch --show          # what the security watch would report now
+systemctl list-timers 'kit-*'      # when each check last ran and runs next
+```
+
+The Netdata dashboard (memory, CPU, each container, each app's requests and
+response times) listens on the server's loopback only. Open it through an SSH
+tunnel (`ssh -N -L 19999:127.0.0.1:19999 <user>@<server>`; the other tunnels are in
+[database-onboarding.md](database-onboarding.md#access)).
+
+## Logs
+
+| What | Where |
+|---|---|
+| A container's output | `docker logs <container>` or `journalctl CONTAINER_NAME=<container>`, kept 90 days |
+| An app's requests | `/var/log/nginx/<app>.access.log` and `<app>.error.log` on the server, kept 90 days. The format is in [edge.md](edge.md#logs) |
+| Host services (backup, checks) | `journalctl -u <unit>`, e.g. `kit-backup.service` |
+| Security reports | `/var/log/kit/security/<UTC day>/` |
+| Any of these after 90 days, or with the server gone | `hostkit fetch-logs <backup host> <from day> [<to day>]` reads the hourly copies, about 6 months back |
+
+`X-Request-ID` ties a request in nginx's log to the app's own log when the
+app logs it.
+
+## Rolling back
+
+| What went wrong | Back |
+|---|---|
+| An app's new build | `kit rollback <stack> <service>` runs the previous build; `kit up <stack> --pull always` returns to the newest |
+| A change from your repository | revert the commit, render, deploy |
+| An nginx configuration nginx refuses | nothing to do: the deploy checks it in a throwaway container first, and the live nginx keeps the previous one if it still refuses |
+| Lost data | restore from the backup: one database ([database-onboarding.md](database-onboarding.md#backups--restore)) or the whole server ([rebuild-server.md](rebuild-server.md)) |
+
+## Emails, and what to do about each
+
+Every kit email has a subject starting with `[<server>]`. Netdata's alerts
+have their own format.
+
+| Email | It means | First steps |
+|---|---|---|
+| Netdata: RAM, swap, CPU, disk space, a container down or unhealthy | the host or a container is short of something | `kit status`; the dashboard shows which container. Short of memory: raise its `mem_limit` in `app.yml` |
+| Netdata: a container near its memory limit, an OOM kill | an app grows towards its ceiling | the same; an app that keeps growing has a leak (its team) |
+| Netdata: CPU above half a core for 15 min, outbound traffic, anomalies | unusual activity | an app's own work (a batch, a video) explains most; otherwise treat it as a possible intrusion: read `kit-security watch --show` and the reports in `/var/log/kit/security/` |
+| Netdata: no backup for 26 h, no log copy for 6 h | a backup or log copy stopped | `journalctl -u kit-backup.service` or `-u kit-logs.service` |
+| `FAILED: kit-backup.service` (or another unit) | a run failed; the log is in the email | fix the cause, then `systemctl start <unit>` |
+| `backup storage above 8 GB` | the backup repository grew | look at what grew (`restic stats`); the retention is in the backup role |
+| `containers restarted on their own` | Docker restarted a container that stopped by itself | exit code 137 with a memory kill: raise `mem_limit`. Otherwise the container's log just before the restart |
+| `outbound connection refused` | a container tried to reach the internet on a port the allowlist refuses | a real need (an API on another port): add it to `firewall_egress_allow_tcp`. Unknown: possible intrusion, read the security reports |
+| `FAILED: kit-drift.service` | the server differs from the deployment; the report lists how | a file changed by hand: redeploy, or bring the change into your repository. An env setting not in the `.example`: add it there. A failing credential: fix that app's env file |
+| `security: …` from `watch` | something an attacker leaves behind, or a change to logins, ports or start-up files | your own change (a deploy, a new login location) is reported once and then learnt. Anything else: read the report, then treat it as a possible intrusion |
+| `security: …` from `files` | a system file differs from its package | reinstall the package, or list an expected difference in `security_debsums_ignore` |
+| `security: new image flaws that have a fix` | an image in use has a fixable Critical or High flaw | a platform image: move its pin ([upgrades.md](upgrades.md)). An app's image: its team rebuilds it |
+| `apps: errors or slowness lasting 30 min or more` | an app failed or was slow for real visitors (refused addresses left out) | the times and paths are in the email; the app's access log; its team |
+| `security: weekly digest` | what was refused at the edge, SSH failures, CSP reports | reading only, unless something stands out |
+| `updates installed` / `rebooting` / `back after update reboot` | the monthly security updates | nothing; `back after update reboot` lists every container's state |
+| `update run FAILED` / `reboot needed` | the update did not finish, or waits for a reboot | `/var/lib/kit-update/last.log`; reboot in a quiet hour: `systemctl reboot` |
+
+## Other tasks
+
+| Task | Where |
+|---|---|
+| Add an app, a domain, a database; pause or remove an app | [app-contract.md](app-contract.md) |
+| What the edge does to a request; status codes | [edge.md](edge.md) |
+| Add or remove an operator; break-glass | [operators.md](operators.md) |
+| Move a pinned version | [upgrades.md](upgrades.md) |
+| A new server, or one rebuilt from the backup | [rebuild-server.md](rebuild-server.md) |
+| The shared engines, and the MinIO image | [services.md](services.md) |

@@ -1,0 +1,24 @@
+# Host-level setup for every server in the chosen inventory:
+#   hostkit host <server-folder> [--check --diff] [--tags <role>]
+- name: Host baseline
+  hosts: all
+  gather_facts: true
+  gather_subset: [min]
+  pre_tasks:
+    # Lists the kit works out from the apps (which engines and volumes to back
+    # up); written by render.yml. Absent on a server that does not use the kit.
+    - name: Values derived from the apps
+      ansible.builtin.include_vars:
+        file: "{{ inventory_dir }}/rendered/model.yml"
+      when: (inventory_dir + '/rendered/model.yml') is file
+      tags: always
+  # Tags let one role be applied on its own: --tags backup
+  roles:
+    - { role: base, tags: [base] }
+    - { role: docker, tags: [docker] }
+    - { role: firewall, tags: [firewall] }
+    - { role: ssh, tags: [ssh] }
+    - { role: backup, tags: [backup] }
+    - { role: monitoring, tags: [monitoring] }
+    - { role: security, tags: [security] }
+    - { role: updates, tags: [updates] }

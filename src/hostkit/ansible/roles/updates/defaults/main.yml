@@ -1,0 +1,8 @@
+# Security updates once a month, in a fixed window; a reboot only when an
+# update needs one. Ubuntu's own daily automatic upgrades are turned off so
+# nothing changes between windows. Urgent fix: `kit-update now` on the server.
+updates_enabled: true
+# systemd OnCalendar (timezone suffix allowed, e.g. "… 04:00:00 Europe/Paris"):
+# first Sunday of the month, 04:00 in the server's own timezone.
+updates_schedule: "Sun *-*-01..07 04:00:00"
+updates_reboot: true            # reboot in the window when an update requires it

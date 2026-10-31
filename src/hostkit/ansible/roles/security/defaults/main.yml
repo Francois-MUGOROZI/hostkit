@@ -1,0 +1,82 @@
+# The server's security checks (platform/ops/security.py, `kit-security`).
+# Each writes a report into security_report_dir (copied off the server every
+# hour with the logs, roles/backup) and emails through kit-alert
+# (roles/monitoring) when it finds something new, then once every
+# security_remind_hours while it lasts.
+security_checks: true
+security_report_dir: "{{ backup_logs_dir | default('/var/log/kit') }}/security"
+security_state_dir: /var/lib/kit-security
+
+# When each check runs (systemd OnCalendar, server time):
+#   watch   programs and files an attacker leaves behind, containers the kit
+#           did not start or that can reach the host, new listening ports,
+#           SSH logins from a new network, changed login and start-up files
+#   files   package files changed on disk (debsums)
+#   images  known flaws with a fix in every image in use (Grype), by app; a
+#           full list on the first run of each month
+#   digest  what was tried against the server over the week
+#   apps    the apps' own server errors and slowness over the last day:
+#           emailed only when they lasted (below)
+security_schedule:
+  watch: "*-*-* *:00:00"
+  files: "*-*-* 05:15:00"
+  images: "Sun *-*-* 04:30:00"
+  digest: "Mon *-*-* 07:00:00"
+  apps: "*-*-* 07:30:00"
+security_remind_hours: 24
+
+# The daily apps check reads each app's nginx log in 10-minute periods. A
+# period is bad when, with at least min_requests requests, at least
+# min_errors and error_percent % were server errors (5xx), or at least
+# min_slow and slow_percent % took longer than slow_ms. An app is reported
+# when its bad periods add up to min_minutes. Visitors the edge refused that
+# day (filters, unknown hosts, rate limits) are left out: they are probing,
+# and their errors and slow requests say nothing about the app. WebSockets
+# (101) are left out too.
+security_apps:
+  hours: 24
+  min_requests: 10
+  min_errors: 5
+  error_percent: 10
+  slow_ms: 2000
+  min_slow: 5
+  slow_percent: 20
+  min_minutes: 30
+
+# Changes to these are reported once: who can log in, what runs at boot or
+# on a schedule, what is loaded into every program.
+security_watch_files:
+  - /root/.ssh/authorized_keys
+  - /etc/passwd
+  - /etc/shadow
+  - /etc/group
+  - /etc/sudoers
+  - /etc/sudoers.d
+  - /etc/crontab
+  - /etc/cron.d
+  - /etc/cron.hourly
+  - /etc/cron.daily
+  - /etc/cron.weekly
+  - /etc/cron.monthly
+  - /var/spool/cron/crontabs
+  - /etc/systemd/system
+  - /etc/ld.so.preload
+  - /etc/ld.so.conf.d
+  - /etc/profile.d
+  - /etc/rc.local
+  - /root/.bashrc
+  - /root/.profile
+  - /etc/ssh/sshd_config
+  - /etc/ssh/sshd_config.d
+
+# Package files (shell globs) whose difference from the package is expected.
+security_debsums_ignore: []
+
+# Grype (Anchore), the image scanner: a release at least two weeks old,
+# checked against the sha256 its release publishes. Its vulnerability
+# database (~3 GB on disk) is refreshed before each weekly scan.
+security_grype_version: "0.120.1"
+security_grype_sha256:
+  amd64: 0a9ee97ef5ae2ee953b0a80098105052e846cdbe319a57d808b519c33cd1343d
+  arm64: 29f47391dc283aa79fcc38e65224cd61f64dec0ecfd0db7074128ebf8ff23514
+security_severities: [Critical, High]

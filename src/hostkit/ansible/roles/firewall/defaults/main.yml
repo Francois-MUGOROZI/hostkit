@@ -1,0 +1,36 @@
+# TCP ports open to the internet through ufw. Docker-published ports never
+# pass through ufw — that is why containers publish only to 127.0.0.1 or to
+# explicitly listed addresses.
+firewall_ssh_port: "{{ ansible_port | default(22) }}"
+firewall_allow_tcp:
+  - "{{ firewall_ssh_port }}"
+  - "80"
+  - "443"
+
+# ufw rules to delete: {rule, from_ip, to_port, proto} as in community.general.ufw.
+firewall_remove_rules: []
+
+# Addresses neither containers (DOCKER-USER) nor the host (OUTPUT) may reach.
+# Re-applied at boot and after every Docker restart by kit-firewall.service.
+# Removing an address takes effect at the next reboot.
+firewall_block_ips: []
+
+# Egress control for containers: off | log | enforce. "log" records new
+# outbound connections that the allowlist would refuse (kit-firewall report);
+# switch to "enforce" once the log shows only what should be blocked.
+# The 2026 reverse shell used TCP 20026 — any port not listed is refused.
+firewall_egress_mode: "off"
+firewall_egress_allow_tcp: ["53", "80", "443", "465", "587"]   # DNS, web, SMTP submission
+firewall_egress_allow_udp: ["53", "123"]                        # DNS, NTP
+
+# SSH from these sources only (addresses/ranges, e.g. a VPN's); empty = from
+# anywhere. When set, the open-to-all rule for the SSH port is removed.
+firewall_ssh_allow_from: []
+
+# fail2ban: bans an address after failed SSH logins (through ufw). Password
+# login is off, so this mostly quiets the logs and slows scanners down.
+firewall_fail2ban: true
+firewall_fail2ban_sshd:
+  maxretry: 3
+  findtime: 600
+  bantime: 86400

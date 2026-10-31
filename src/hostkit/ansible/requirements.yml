@@ -1,0 +1,4 @@
+# Collections the roles use (already included in the `ansible` package hostkit installs).
+collections:
+  - name: community.general
+    version: ">=9.0.0"
