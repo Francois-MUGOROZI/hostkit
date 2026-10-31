@@ -35,7 +35,12 @@ settings key keep their names).
 - `rebuild --create` keeps its Terraform state beside the server folder, in
   `<server-folder>/.hostkit/terraform/` (git must ignore `.hostkit/`). It
   refuses while that state still holds a machine (refreshed first, so one
-  deleted elsewhere is forgotten): use `--address`, or `--replace`.
+  deleted elsewhere is forgotten): use `--address`, or `--replace`. State
+  holding another server's droplet (a copied server folder) is refused, also
+  with `--replace`.
+- Paths in a server folder's `edge-test.args` (`--real <compose>:<service>`)
+  are relative to the server folder.
+- Python 3.12 to 3.14 (ansible-core 2.21's range).
 - `test-server down` waits until the droplet is gone, so a `rebuild --create`
   right after it no longer sees the deleted machine.
 - `updates_schedule` defaults to the first Sunday of the month at 04:00 in the
