@@ -438,3 +438,23 @@ def test_a_read_only_install_does_not_break_a_second_create(rebuild_env, tmp_pat
     finally:
         for p in [ro, *ro.rglob("*")]:
             p.chmod(p.stat().st_mode | stat.S_IWUSR)
+
+
+def test_check_backup_access_runs_under_the_systems_bash(tmp_path):
+    """The laptop side runs under /bin/bash (3.2 on macOS); the comparison
+    script it sends (with its associative array) runs on the server's bash."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "ssh").write_text('#!/bin/sh\ncat > "$STUB_IN"; for a; do last=$a; done; printf "%s" "$last" > "$STUB_CMD"\n')
+    (stub / "ssh").chmod(0o755)
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text("".join(f"MY_SERVER_BACKUP_{k}='{v}'\n" for k, v in
+                               [("REPOSITORY", "s3:x"), ("REGION", "r"), ("KEY_ID", "i"), ("KEY", "k"),
+                                ("RESTIC_PASSWORD", "p")]))
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_SECRETS=str(secrets),
+               STUB_IN=str(tmp_path / "in"), STUB_CMD=str(tmp_path / "cmd"))
+    r = subprocess.run(["/bin/bash", str(HOME / "ops" / "check-backup-access.sh"), "203.0.113.10", "22",
+                        "--env", "my-server"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "in").read_text() == "s3:x\nr\ni\nk\np\n"
+    assert (tmp_path / "cmd").read_text().startswith("bash -c ")
