@@ -370,3 +370,37 @@ def test_ctrl_c_reaches_the_child_and_its_status_is_kept(tmp_path):
     p.send_signal(signal.SIGINT)
     out, _ = p.communicate(timeout=10)
     assert "interrupted" in out and p.returncode == 7
+
+
+@pytest.mark.parametrize("op", sorted(cli.GUARDED))
+def test_run_refuses_a_dev_build_for_operations_that_change_a_server(tmp_path, monkeypatch, op):
+    monkeypatch.delenv("HOSTKIT_ALLOW_DEV", raising=False)
+    monkeypatch.setenv("HOSTKIT_SECRETS", str(tmp_path / "absent.env"))
+    monkeypatch.setattr(cli, "install_record", lambda: {"url": tmp_path.as_uri(), "dir_info": {"editable": True}})
+    monkeypatch.setattr(cli.os, "execvpe", lambda *a: pytest.fail(f"{op} ran a dev build"))
+    folder = server(tmp_path, __version__)
+    with pytest.raises(cli.Stop, match="dev build"):
+        cli.run([op, str(folder)])
+
+
+def manifest_version(tmp_path, env):
+    """Evaluates the deploy role's `kit manifest` version argument the way the
+    deploy does, with playbook_dir beside a VERSION file."""
+    import yaml
+    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "kit" / "tasks" / "deploy.yml").read_text())
+    task = next(t for t in tasks if t.get("name", "").startswith("Record what was deployed"))
+    expr = task["ansible.builtin.command"]["argv"][2]
+    (tmp_path / "ansible").mkdir(exist_ok=True)
+    (tmp_path / "VERSION").write_text((HOME / "VERSION").read_text())
+    pb = tmp_path / "ansible" / "v.yml"
+    pb.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
+                                   "tasks": [{"ansible.builtin.debug": {"msg": "V=" + expr}}]}]))
+    r = subprocess.run([os.path.join(os.path.dirname(sys.executable), "ansible-playbook"), str(pb)],
+                       env={**cli.child_env("unused"), **env}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-1500:]
+    return next(ln.split('"V=')[1].rstrip('"') for ln in r.stdout.splitlines() if '"V=' in ln)
+
+
+def test_manifest_records_the_build_or_the_shipped_version(tmp_path):
+    assert manifest_version(tmp_path, {"HOSTKIT_BUILD": ""}) == __version__
+    assert manifest_version(tmp_path, {"HOSTKIT_BUILD": "0.1.0+dev.abc1234.dirty"}) == "0.1.0+dev.abc1234.dirty"
