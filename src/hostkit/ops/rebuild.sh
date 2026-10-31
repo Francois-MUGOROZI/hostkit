@@ -110,7 +110,9 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
     echo "$INV/.hostkit/ is not ignored by git: add .hostkit/ to .gitignore (it holds Terraform state)" >&2; exit 2
   fi
   mkdir -p "$STATE"
-  cp "$HOSTKIT_HOME/terraform/servers/digitalocean/main.tf" "$STATE/main.tf"
+  # Writable whatever the install folder's modes (a read-only install would
+  # leave a 0444 copy that the next --create cannot replace).
+  install -m 0644 "$HOSTKIT_HOME/terraform/servers/digitalocean/main.tf" "$STATE/main.tf"
   tf=(terraform -chdir="$STATE")
   tfvars=(-var "name=$NAME" -var "size=$SIZE" -var "region=$REGION"
           -var "ssh_key_fingerprints=[$(IFS=,; echo "${fps[*]}")]" -var "tags=[$tags]")
@@ -120,10 +122,20 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
     # to touch one that still exists unless asked to.
     "${tf[@]}" apply -refresh-only -input=false -auto-approve "${tfvars[@]}" >/dev/null
     if "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; then
+      held="$("${tf[@]}" state show -no-color digitalocean_droplet.server 2>/dev/null \
+        | sed -nE 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"(.*)"$/\1/p' | head -1)"
+      ip="$("${tf[@]}" output -raw ip 2>/dev/null || echo "address unknown")"
+      if [ "$held" != "$NAME" ]; then
+        # A copied server folder carries the original's state: never touch
+        # that machine, not even with --replace.
+        echo "$STATE holds droplet ${held:-?} ($ip), not $NAME: the state came from another server folder" \
+             "(a copy?). Remove $INV/.hostkit/ if this folder is a copy; nothing was changed." >&2
+        exit 2
+      fi
       if [ "$REPLACE" = true ]; then
         tfvars+=(-replace=digitalocean_droplet.server)
       else
-        echo "a machine already exists for $INV ($("${tf[@]}" output -raw ip 2>/dev/null || echo "address unknown")):" \
+        echo "droplet $held already exists for $INV ($ip):" \
              "use --address <ip> to rebuild it in place, or --replace to destroy and recreate it" >&2
         exit 2
       fi

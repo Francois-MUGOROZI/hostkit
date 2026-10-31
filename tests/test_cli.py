@@ -221,6 +221,7 @@ STUBS = {
         case "$*" in
           *"state list"*) [ -f "$STUB_DIR/has-machine" ] && echo digitalocean_droplet.server; exit 0 ;;
           *"output -raw ip"*) echo 203.0.113.9; exit 0 ;;
+          *"state show"*) printf '    name                 = "%s"\n' "$(cat "$STUB_DIR/machine-name" 2>/dev/null || echo srv)"; exit 0 ;;
           *-refresh-only*) exit 0 ;;
           *" apply "*) echo applied >> "$STUB_LOG"; exit 1 ;;
         esac
@@ -252,9 +253,10 @@ def rebuild_env(tmp_path):
                STUB_LOG=str(log), STUB_DIR=str(stub), KIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
                HOSTKIT_HOME=str(HOME))
 
-    def run(*args):
+    def run(*args, env_extra=None):
         return subprocess.run(["bash", str(HOME / "ops" / "rebuild.sh"), "-i", str(folder), "--create",
-                               "digitalocean", "--fresh", *args], env=env, capture_output=True, text=True)
+                               "digitalocean", "--fresh", *args], env={**env, **(env_extra or {})},
+                              capture_output=True, text=True)
     return folder, run, log, stub
 
 
@@ -282,7 +284,7 @@ def test_an_existing_machine_is_refused(rebuild_env):
     (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
     (stub / "has-machine").write_text("")
     r = run()
-    assert r.returncode == 2 and "a machine already exists" in r.stderr and "203.0.113.9" in r.stderr
+    assert r.returncode == 2 and "droplet srv already exists" in r.stderr and "203.0.113.9" in r.stderr
     calls = log.read_text()
     assert "-refresh-only" in calls and "applied" not in calls
 
@@ -404,3 +406,35 @@ def manifest_version(tmp_path, env):
 def test_manifest_records_the_build_or_the_shipped_version(tmp_path):
     assert manifest_version(tmp_path, {"HOSTKIT_BUILD": ""}) == __version__
     assert manifest_version(tmp_path, {"HOSTKIT_BUILD": "0.1.0+dev.abc1234.dirty"}) == "0.1.0+dev.abc1234.dirty"
+
+
+def test_state_copied_from_another_server_is_never_touched(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    (stub / "machine-name").write_text("original-server")
+    for extra in ([], ["--replace"]):
+        r = run(*extra)
+        assert r.returncode == 2 and "holds droplet original-server" in r.stderr and "another server folder" in r.stderr
+    assert "applied" not in log.read_text() and "-replace=" not in log.read_text()
+
+
+def test_a_read_only_install_does_not_break_a_second_create(rebuild_env, tmp_path):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    ro = tmp_path / "ro-install"
+    shutil.copytree(HOME / "terraform", ro / "terraform")
+    shutil.copytree(HOME / "ops", ro / "ops")
+    for p in [ro, *ro.rglob("*")]:
+        p.chmod(p.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    try:
+        for _ in range(2):
+            r = run(env_extra={"HOSTKIT_HOME": str(ro)})
+            assert "Permission denied" not in r.stderr, r.stderr
+        assert log.read_text().count("applied") == 2
+        assert (folder / ".hostkit" / "terraform" / "main.tf").stat().st_mode & 0o777 == 0o644
+    finally:
+        for p in [ro, *ro.rglob("*")]:
+            p.chmod(p.stat().st_mode | stat.S_IWUSR)
