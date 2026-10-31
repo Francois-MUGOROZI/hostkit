@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import json
 import socket
+import ssl
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,6 +52,19 @@ def serve(ports):
     ThreadingHTTPServer(("", int(ports[0])), Echo).serve_forever()
 
 
+class SNIConnection(http.client.HTTPSConnection):
+    """HTTPS to the target, presenting `sni` (the site's name) in the handshake;
+    the certificate is not verified (stand-ins in tests)."""
+
+    def __init__(self, target, port, sni, **kw):
+        super().__init__(target, port, context=ssl._create_unverified_context(), **kw)
+        self.sni = sni
+
+    def connect(self):
+        http.client.HTTPConnection.connect(self)
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self.sni)
+
+
 # Long policy headers are printed as a short id; the full values follow the probes.
 LONG = ("content-security-policy", "content-security-policy-report-only", "permissions-policy")
 
@@ -67,7 +81,9 @@ def probe(plan_file):
         return f"{k}={ref}"
 
     for p in plan["probes"]:
-        conn = http.client.HTTPConnection(plan["target"], plan["port"], timeout=10)
+        port = p.get("port", plan["port"])
+        conn = (SNIConnection(plan["target"], port, p["host"], timeout=10) if p.get("tls")
+                else http.client.HTTPConnection(plan["target"], port, timeout=10))
         headers = {"Host": p["host"], **plan.get("headers", {}), **p.get("headers", {})}
         body = p.get("body")
         try:
@@ -95,9 +111,10 @@ def probe(plan_file):
         finally:
             conn.close()
         print(f"{p['host']} {p['method']} {p['path']}{' ' + p['label'] if p.get('label') else ''} -> {line}", flush=True)
-    print("## policies")
-    for ref, (k, v) in sorted(policies.items()):
-        print(f"{ref} {k}: {v}")
+    if plan.get("policies", True):
+        print("## policies")
+        for ref, (k, v) in sorted(policies.items()):
+            print(f"{ref} {k}: {v}")
 
 
 if __name__ == "__main__":

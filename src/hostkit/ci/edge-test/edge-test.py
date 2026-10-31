@@ -9,11 +9,20 @@ every hostname: pages, API paths, blocked paths, methods, and the Caddy
 certificate check. One line per probe: status, response headers, and what the
 upstream saw (Host, X-Forwarded-*, X-Real-IP, …). Two runs diff cleanly.
 
-  edge-test.py --config <dir> --image <nginx image>
+The configuration's edge.tls mode is read from it:
+  caddy   the probe client sends what Caddy sends, on Caddy's network
+  proxy   the probe client (a fixed address) stands in as the trusted proxy;
+          a second client, untrusted, must be refused; and plain HTTP that
+          reached the proxy (X-Forwarded-Proto: http) must be redirected
+  certs   probes over TLS to 8443 with each site's name (SNI), as a visitor
+          connects; plain HTTP on 8080 must redirect (needs --certs)
+
+  edge-test.py --config <dir> --image <nginx image> [--certs <dir>]
                [--subnet <test subnet>|auto] [--extra-host <name>]... > responses.txt
 
   --config  a rendered config directory, mounted whole at /etc/nginx/kit and
             started with -c /etc/nginx/kit/nginx.conf
+  --certs   certificate files for /etc/nginx/certs (certs mode; stand-ins)
 
 Needs Docker. Images: the nginx image and python:3.13-alpine.
 """
@@ -84,6 +93,28 @@ def scan(config):
     return upstreams, sorted(names)
 
 
+def mode_of(config):
+    """The edge.tls mode a rendered configuration was made for."""
+    text = ""
+    for root, _, files in os.walk(config):
+        text += "".join(open(os.path.join(root, f)).read() for f in files if f.endswith(".conf"))
+    if "listen 8443 ssl" in text:
+        return "certs"
+    if "$kit_trusted_proxy = 0" in text:
+        return "proxy"
+    return "caddy"
+
+
+def trust(config, address):
+    """Adds `address` to the trusted proxies of a configuration (a copy)."""
+    path = os.path.join(config, "nginx.conf")
+    text = open(path).read()
+    text = text.replace("    real_ip_header X-Forwarded-For;",
+                        f"    set_real_ip_from {address};\n    real_ip_header X-Forwarded-For;", 1)
+    text = text.replace("        default 0;\n", f"        default 0;\n        {address} 1;\n", 1)
+    open(path, "w").write(text)
+
+
 def free_subnet(preferred):
     """The preferred subnet if no Docker network on this machine overlaps it,
     else the first free /16 from 172.24-31 and 10.200-209."""
@@ -113,11 +144,24 @@ def main():
                          "is a scratch folder holding storage/probe.txt")
     ap.add_argument("--extra-host", action="append", default=[],
                     help="also probe the certificate check for this name (e.g. one that must be refused)")
+    ap.add_argument("--certs", help="certificate files mounted at /etc/nginx/certs (certs mode)")
     a = ap.parse_args()
     config = os.path.abspath(a.config)
+    mode = mode_of(config)
+    if mode == "certs" and not a.certs:
+        sys.exit("edge-test: a certs-mode configuration needs --certs <dir>")
     if a.subnet == "auto":
         a.subnet = free_subnet(a.edge_subnet)
-    if a.subnet != a.edge_subnet:
+    # Outside caddy mode the clients have fixed addresses: the trusted one, and
+    # one that is not.
+    net = ipaddress.ip_network(a.subnet)
+    client_ip, outsider_ip = str(net.network_address + 250), str(net.network_address + 251)
+    if mode == "proxy":
+        copy = tempfile.mkdtemp(prefix="edgetest-config-")
+        shutil.copytree(config, copy, dirs_exist_ok=True)
+        trust(copy, f"{client_ip}/32")
+        config = copy
+    elif a.subnet != a.edge_subnet:
         copy = tempfile.mkdtemp(prefix="edgetest-config-")
         shutil.copytree(config, copy, dirs_exist_ok=True)
         for root, _, files in os.walk(copy):
@@ -166,6 +210,8 @@ def main():
             containers.append(c)
         nginx = f"{run}-nginx"
         mounts = ["-v", f"{config}:/etc/nginx/kit:ro"]
+        if a.certs:
+            mounts += ["-v", f"{os.path.abspath(a.certs)}:/etc/nginx/certs:ro"]
         cmd = ["nginx", "-c", "/etc/nginx/kit/nginx.conf", "-g", "daemon off;"]
         sh("docker", "run", "-d", "--rm", "--name", nginx, "--network", run, "--network-alias", "nginx",
            "--read-only", "--tmpfs", "/var/cache/nginx:uid=101,gid=101", "--tmpfs", "/var/log/nginx:uid=101,gid=101",
@@ -181,20 +227,49 @@ def main():
         probes = []
         for host in names:
             for method, path, body, extra in PROBES:
-                hdrs = {k: v.replace("{host}", host) for k, v in CADDY_HEADERS.items()}
+                # A visitor talks to nginx directly in certs mode: no proxy headers.
+                hdrs = {} if mode == "certs" else {k: v.replace("{host}", host) for k, v in CADDY_HEADERS.items()}
                 hdrs.update(extra)
-                probes.append({"host": host, "method": method, "path": path, "body": body, "headers": hdrs})
-        for name in names + a.extra_host:
-            probes.append({"host": "localhost-check", "method": "GET", "path": f"/caddy/ask?domain={name}",
-                           "label": "", "headers": {"Host": "nginx"}})
+                probe = {"host": host, "method": method, "path": path, "body": body, "headers": hdrs}
+                if mode == "certs":
+                    probe.update(tls=True, port=8443, label="https")
+                probes.append(probe)
+            if mode == "proxy":
+                probes.append({"host": host, "method": "GET", "path": "/", "label": "plain-http-at-proxy",
+                               "headers": {**{k: v.replace("{host}", host) for k, v in CADDY_HEADERS.items()},
+                                           "X-Forwarded-Proto": "http"}})
+            if mode == "certs":
+                probes.append({"host": host, "method": "GET", "path": "/", "label": "http", "headers": {}})
+        if mode == "caddy":
+            for name in names + a.extra_host:
+                probes.append({"host": "localhost-check", "method": "GET", "path": f"/caddy/ask?domain={name}",
+                               "label": "", "headers": {"Host": "nginx"}})
         probes.append({"host": "unknown.example", "method": "GET", "path": "/", "headers": {}})
-        client = f"{run}-client"
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"target": "nginx", "port": 8080, "probes": probes}, f)
-        os.chmod(f.name, 0o644)
-        out = sh("docker", "run", "--rm", "--name", client, "--network", run, "--network-alias", "caddy",
-                 "-v", f"{HERE}/stub.py:/stub.py:ro", "-v", f"{f.name}:/plan.json:ro",
-                 STUB_IMAGE, "python", "/stub.py", "probe", "/plan.json")
+        if mode == "certs":
+            probes.append({"host": "unknown.example", "method": "GET", "path": "/", "label": "https",
+                           "tls": True, "port": 8443, "headers": {}})
+
+        def client(name, ip, plan_probes, policies=True):
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                json.dump({"target": "nginx", "port": 8080, "probes": plan_probes, "policies": policies}, f)
+            os.chmod(f.name, 0o644)
+            where = ["--ip", ip] if ip else []
+            return sh("docker", "run", "--rm", "--name", f"{run}-{name}", "--network", run, *where,
+                      "--network-alias", "caddy" if name == "client" else name,
+                      "-v", f"{HERE}/stub.py:/stub.py:ro", "-v", f"{f.name}:/plan.json:ro",
+                      STUB_IMAGE, "python", "/stub.py", "probe", "/plan.json")
+
+        out = client("client", None if mode == "caddy" else client_ip, probes)
+        if mode == "proxy":
+            # Docker publishes the port past the firewall: nginx itself refuses
+            # anyone but the proxy.
+            outsider = [{"host": h, "method": "GET", "path": "/", "label": "untrusted",
+                         "headers": {k: v.replace("{host}", h) for k, v in CADDY_HEADERS.items()}} for h in names]
+            body, _, policies = out.partition("## policies\n")
+            out = body + client("outsider", outsider_ip, outsider, policies=False) + "## policies\n" + policies
+        if mode != "caddy":
+            # The clients' addresses depend on the subnet this machine had free.
+            out = out.replace(f"'{client_ip}'", "'<probe client>'").replace(f"'{outsider_ip}'", "'<outsider>'")
         sys.stdout.write(out)
     finally:
         for c in containers:

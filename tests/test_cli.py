@@ -459,3 +459,46 @@ def test_check_backup_access_runs_under_the_systems_bash(tmp_path):
     assert r.returncode == 0, r.stderr
     assert (tmp_path / "in").read_text() == "s3:x\nr\ni\nk\np\n"
     assert (tmp_path / "cmd").read_text().startswith("bash -c ")
+
+
+MODES = {
+    "proxy": "    tls: proxy\n    trusted_proxies: [203.0.113.0/24]\n",
+    "certs": "    tls: certs\n    certs:\n      - {hosts: [hello.example.com], cert: hello/fullchain.pem, key: hello/privkey.pem}\n",
+}
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="render and the edge test need Docker")
+@pytest.mark.parametrize("mode", sorted(MODES))
+def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    settings = folder / "host_vars" / "my-server.yml"
+    settings.write_text(settings.read_text().replace("  edge:\n    acme_email: ops@example.com\n",
+                                                     "  edge:\n    acme_email: ops@example.com\n" + MODES[mode]))
+    (folder / "edge-responses.txt").write_text("")
+    env = cli.child_env(__version__)
+
+    def run(*args, subnet):
+        return subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *args],
+                              env={**env, "KIT_EDGE_TEST_SUBNET": subnet}, capture_output=True, text=True)
+
+    r = run("render", str(folder), subnet="auto")
+    assert r.returncode == 0, r.stdout[-2000:]
+    assert not (folder / "rendered" / "config" / "edge" / "caddy").exists()
+    r = run("validate", str(folder), "edge", "--update", subnet="10.201.0.0/16")
+    assert "updated" in r.stdout, r.stdout[-2000:]
+    # Recorded on one subnet, checked on another: the answers do not depend on it.
+    r = run("validate", str(folder), subnet="10.202.0.0/16")
+    assert r.returncode == 0, r.stdout[-3000:]
+    answers = (folder / "edge-responses.txt").read_text()
+    assert "/caddy/ask" not in answers
+    if mode == "proxy":
+        assert "hello.example.com GET / untrusted -> 403" in answers
+        assert "hello.example.com GET / plain-http-at-proxy -> 301" in answers
+        assert "x-real-ip='198.51.100.7'" in answers           # the visitor, from the trusted proxy
+    else:
+        assert "hello.example.com GET / http -> 301" in answers
+        assert "hello.example.com GET / https -> 200" in answers
+        assert "unknown.example GET / https -> error SSLError" in answers
+        assert "x-real-ip='<probe client>'" in answers         # forwarded headers from a visitor ignored
+        assert "x-real-ip='203.0.113.50'" not in answers
