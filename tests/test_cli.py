@@ -330,6 +330,7 @@ def test_render_writes_nothing_inside_a_read_only_install(tmp_path):
             r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *op],
                                cwd=work, env=env, capture_output=True, text=True)
             assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+            assert "DEPRECATION" not in r.stdout + r.stderr, "Ansible deprecation warning during " + op[0]
         assert snapshot(pkg) == before
     finally:
         for p in [pkg, *pkg.rglob("*")]:

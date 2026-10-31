@@ -609,8 +609,22 @@ class Model:
                 "networks": {n: {"external": True, "name": n} for n in nets}}
 
 
+def plain(value):
+    """The same data in builtin types. Ansible passes tagged values (str and
+    dict subclasses carrying their origin); deep-copying those drags in
+    Ansible's plugin loaders, which ansible-core 2.21 warns about."""
+    if isinstance(value, dict):
+        return {plain(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    for t in (bool, int, float, str):
+        if isinstance(value, t):
+            return t(value)
+    return value
+
+
 def kit_model(platform, server, apps, composes, root_dir):
-    return Model(platform, server, apps, composes, root_dir).build()
+    return Model(plain(platform), plain(server), plain(apps), plain(composes), str(root_dir)).build()
 
 
 def kit_merge(base, over):

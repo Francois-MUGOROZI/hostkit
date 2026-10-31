@@ -384,3 +384,16 @@ def test_app_state_paused_answers_503_and_down_is_not_served():
     assert kit.kit_stack_env(m["apps"]["shop"])["vars"]["KIT_STATE"] == "down"
     apps["shop"]["state"] = "stopped"
     assert any("state 'stopped'" in e for e in build(apps, {"shop": compose()})["errors"])
+
+
+def test_model_inputs_become_builtin_types():
+    class Tagged(str):
+        pass
+
+    class TaggedDict(dict):
+        pass
+
+    out = kit.plain(TaggedDict({Tagged("a"): [Tagged("b"), 1, True, 1.5, None, (Tagged("c"),)]}))
+    assert out == {"a": ["b", 1, True, 1.5, None, ["c"]]}
+    assert type(out) is dict and type(next(iter(out))) is str and type(out["a"][0]) is str
+    assert type(out["a"][2]) is bool
