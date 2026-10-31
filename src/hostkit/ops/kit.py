@@ -667,15 +667,107 @@ def edge_containers():
     return cs
 
 
+# edge.tls certs: the certificate files nginx serves, copied by each deploy
+# from <root>/infra/certs/ into their own folder (outside config/edge/nginx,
+# which a deploy replaces), readable by nginx's user only.
+CERTS_LIVE = os.path.join(ROOT, "config", "edge", "certs")
+NGINX_UID, NGINX_GID = 101, 1001
+
+
+def certs_plan(bundle):
+    """{file in the certificate folder: its source} from a bundle's
+    stacks/edge/certs.json, or None outside certs mode."""
+    path = os.path.join(bundle, "stacks", "edge", "certs.json")
+    if not os.path.exists(path):
+        return None
+    spec = json.load(open(path))
+    return {name: os.path.join(spec["source"], rel) for name, rel in sorted(spec["files"].items())}
+
+
+def missing_certs(plan):
+    return [f"{src} (for {name})" for name, src in plan.items() if not os.path.isfile(src)]
+
+
+def certs_changed(plan):
+    """Certificate files whose source differs from the live copy."""
+    return [name for name, src in plan.items() if not same(src, os.path.join(CERTS_LIVE, name))]
+
+
+def place_file(src, dst, mode):
+    """Copies src (following symlinks) to dst atomically, owned by nginx's user."""
+    tmp = dst + ".kit-new"
+    shutil.copyfile(src, tmp)
+    os.chown(tmp, NGINX_UID, NGINX_GID)
+    os.chmod(tmp, mode)
+    os.replace(tmp, dst)
+
+
+def cert_mode(name):
+    return 0o640 if name.endswith(".key") else 0o644
+
+
+def stage_certs(plan):
+    """A fresh folder beside the live one holding the new certificate set,
+    owned and moded as nginx will read it."""
+    staged = CERTS_LIVE + ".staged"
+    shutil.rmtree(staged, ignore_errors=True)
+    os.makedirs(staged, mode=0o750)
+    os.chown(staged, NGINX_UID, NGINX_GID)
+    for name, src in plan.items():
+        place_file(src, os.path.join(staged, name), cert_mode(name))
+    return staged
+
+
+def swap_certs(staged):
+    """The staged set into the live folder (bind-mounted: files are replaced,
+    not the folder), the previous set kept in certs.previous."""
+    previous = CERTS_LIVE + ".previous"
+    if os.path.isdir(CERTS_LIVE):
+        shutil.rmtree(previous, ignore_errors=True)
+        shutil.copytree(CERTS_LIVE, previous)
+    os.makedirs(CERTS_LIVE, mode=0o750, exist_ok=True)
+    os.chown(CERTS_LIVE, NGINX_UID, NGINX_GID)
+    os.chmod(CERTS_LIVE, 0o750)
+    names = set(os.listdir(staged))
+    for name in names:
+        place_file(os.path.join(staged, name), os.path.join(CERTS_LIVE, name), cert_mode(name))
+    for name in set(os.listdir(CERTS_LIVE)) - names:
+        os.remove(os.path.join(CERTS_LIVE, name))
+    shutil.rmtree(staged, ignore_errors=True)
+
+
+def restore_certs():
+    previous = CERTS_LIVE + ".previous"
+    if os.path.isdir(previous):
+        swap_from = CERTS_LIVE + ".staged"
+        shutil.rmtree(swap_from, ignore_errors=True)
+        shutil.copytree(previous, swap_from)
+        names = set(os.listdir(swap_from))
+        for name in names:
+            place_file(os.path.join(swap_from, name), os.path.join(CERTS_LIVE, name), cert_mode(name))
+        for name in set(os.listdir(CERTS_LIVE)) - names:
+            os.remove(os.path.join(CERTS_LIVE, name))
+        shutil.rmtree(swap_from, ignore_errors=True)
+
+
 def cmd_nginx(a):
     staged, live = os.path.abspath(a.staged), os.path.join(ROOT, "config", "edge", "nginx")
+    plan = getattr(a, "certs", None)
     cfg = json.loads(compose("edge", "config", "--format", "json", "--no-env-resolution").stdout)
     image = cfg["services"]["nginx"]["image"]
-    # Throwaway container: the config must parse before the live one sees it.
-    run(["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "101:1001",
-         "--tmpfs", "/tmp", "--tmpfs", "/var/cache/nginx:uid=101,gid=1001",
-         "--tmpfs", "/var/log/nginx:uid=101,gid=1001", "-v", f"{staged}:/etc/nginx/kit:ro",
-         image, "nginx", "-t", "-q", "-c", "/etc/nginx/kit/nginx.conf"])
+    staged_certs = stage_certs(plan) if plan else None
+    mounts = ["-v", f"{staged}:/etc/nginx/kit:ro"] + (["-v", f"{staged_certs}:/etc/nginx/certs:ro"] if plan else [])
+    # Throwaway container, as nginx's user: the config must parse, and every
+    # certificate read and match its key, before the live one sees them.
+    t = run(["docker", "run", "--rm", "--network", "none", "--read-only", "--user", f"{NGINX_UID}:{NGINX_GID}",
+             "--tmpfs", "/tmp", "--tmpfs", "/var/cache/nginx:uid=101,gid=1001",
+             "--tmpfs", "/var/log/nginx:uid=101,gid=1001", *mounts,
+             image, "nginx", "-t", "-q", "-c", "/etc/nginx/kit/nginx.conf"], check=False)
+    if t.returncode != 0:
+        if staged_certs:
+            shutil.rmtree(staged_certs, ignore_errors=True)
+        sys.exit(f"kit: nothing installed, the live edge is untouched: the new nginx config"
+                 f"{' or certificates' if plan else ''} failed nginx -t:\n{(t.stderr or t.stdout).strip()}")
     backup = live + ".previous"
     if os.path.isdir(live):
         shutil.rmtree(backup, ignore_errors=True)
@@ -695,18 +787,26 @@ def cmd_nginx(a):
             rel = os.path.normpath(os.path.relpath(os.path.join(d, f), live))
             if rel not in staged_files:
                 os.remove(os.path.join(d, f))
+    if staged_certs:
+        swap_certs(staged_certs)
     nginx = edge_containers().get("nginx")
     if not nginx or nginx["State"]["Status"] != "running":
         log("nginx not running: installed, takes effect when it starts")
         return
-    if not any(m.get("Destination") == "/etc/nginx/kit" for m in nginx.get("Mounts", [])):
+    mounted = {m.get("Destination") for m in nginx.get("Mounts", [])}
+    if "/etc/nginx/kit" not in mounted:
         log("the running nginx predates the kit layout: installed, takes effect when the edge is recreated")
+        return
+    if plan and "/etc/nginx/certs" not in mounted:
+        log("the running nginx has no certificate folder yet: installed, takes effect when the edge is recreated")
         return
     name = nginx["Name"].lstrip("/")
     t = run(["docker", "exec", name, "nginx", "-t", "-q", "-c", "/etc/nginx/kit/nginx.conf"], check=False)
     if t.returncode != 0:
         shutil.rmtree(live)
         shutil.copytree(backup, live, symlinks=True)
+        if plan:
+            restore_certs()
         sys.exit(f"kit: the live nginx refused the new config; previous config put back:\n{t.stderr.strip()}")
     run(["docker", "exec", name, "nginx", "-s", "reload", "-c", "/etc/nginx/kit/nginx.conf"])
     log("nginx reloaded")
@@ -997,6 +1097,11 @@ def cmd_install(a):
     if blocked and not a.dry_run:
         sys.exit("kit: nothing installed: " + ", ".join(f"{act} {s}" for act, s in blocked)
                  + " would delete data; deploy again with -e kit_confirm_remove=<app>[,<app>]")
+    certs = certs_plan(src)
+    if certs:
+        missing = missing_certs(certs)
+        if missing:
+            sys.exit("kit: nothing installed: certificate files missing (edge.certs): " + ", ".join(missing))
     changed = []
     for d, _, fs in os.walk(src):
         rel = os.path.relpath(d, src)
@@ -1027,14 +1132,19 @@ def cmd_install(a):
                   for d, _, fs in os.walk(live) for f in fs} if os.path.isdir(live) else {}
         after = {os.path.relpath(os.path.join(d, f), staged): sha(os.path.join(d, f))
                  for d, _, fs in os.walk(staged) for f in fs}
-        if before != after:
+        new_certs = certs_changed(certs) if certs else []
+        if before != after or new_certs:
             if a.dry_run:
                 for f in sorted(set(before) | set(after)):
                     if before.get(f) != after.get(f):
                         print(f"would change: {live}/{f}")
+                for f in new_certs:
+                    print(f"would change: {CERTS_LIVE}/{f}")
             else:
-                cmd_nginx(argparse.Namespace(staged=staged))
+                cmd_nginx(argparse.Namespace(staged=staged, certs=certs))
                 print(f"changed: {live}/")
+                for f in new_certs:
+                    print(f"changed: {CERTS_LIVE}/{f}")
 
 
 # -- folders --------------------------------------------------------------------
