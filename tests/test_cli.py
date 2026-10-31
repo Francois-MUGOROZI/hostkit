@@ -253,8 +253,8 @@ def rebuild_env(tmp_path):
                STUB_LOG=str(log), STUB_DIR=str(stub), KIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
                HOSTKIT_HOME=str(HOME))
 
-    def run(*args, env_extra=None):
-        return subprocess.run(["bash", str(HOME / "ops" / "rebuild.sh"), "-i", str(folder), "--create",
+    def run(*args, env_extra=None, at=None):
+        return subprocess.run(["bash", str(HOME / "ops" / "rebuild.sh"), "-i", str(at or folder), "--create",
                                "digitalocean", "--fresh", *args], env={**env, **(env_extra or {})},
                               capture_output=True, text=True)
     return folder, run, log, stub
@@ -502,3 +502,32 @@ def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
         assert "unknown.example GET / https -> error SSLError" in answers
         assert "x-real-ip='<probe client>'" in answers         # forwarded headers from a visitor ignored
         assert "x-real-ip='203.0.113.50'" not in answers
+
+
+def test_a_same_name_copy_never_acts_on_the_originals_machine(rebuild_env, tmp_path):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    run()                                                    # first create records the folder
+    assert (folder / ".hostkit" / "terraform" / "folder").read_text().strip() == str(folder.resolve())
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    copy_parent = folder.parent / "copy"
+    copy_parent.mkdir()
+    copy = copy_parent / folder.name                         # same basename: the name check passes
+    shutil.copytree(folder, copy)
+    log.write_text("")
+    for extra in ([], ["--replace"]):
+        r = run(*extra, at=copy)
+        assert r.returncode == 2 and f"belongs to {folder.resolve()}" in r.stderr and "delete" in r.stderr
+        assert "echo '" in r.stderr                          # how to re-own a moved folder
+    assert "apply" not in log.read_text()
+
+
+def test_state_from_before_the_folder_record_is_adopted(rebuild_env):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    r = run()
+    assert "belongs to" not in r.stderr
+    assert (folder / ".hostkit" / "terraform" / "folder").read_text().strip() == str(folder.resolve())

@@ -37,7 +37,8 @@
 # --create keeps the machine's Terraform state beside the server folder
 # (<server-folder>/.hostkit/terraform/, which git must ignore). It refuses when
 # that state still holds a machine (refreshed first, so one deleted elsewhere
-# is forgotten): use --address, or --replace to rebuild it on purpose.
+# is forgotten): use --address, or --replace to rebuild it on purpose. State
+# recorded for another folder (a copy) is refused, also with --replace.
 #
 # Needs: ansible, ssh (ssh-copy-id), terraform + doctl (--create digitalocean),
 # dig. Secrets are never printed, and stored on this machine only in the
@@ -116,6 +117,16 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
   tf=(terraform -chdir="$STATE")
   tfvars=(-var "name=$NAME" -var "size=$SIZE" -var "region=$REGION"
           -var "ssh_key_fingerprints=[$(IFS=,; echo "${fps[*]}")]" -var "tags=[$tags]")
+  # The folder this state belongs to: a copy of the server folder (same name
+  # or not) carries the original's state and must never act on its machine.
+  here="$(cd "$INV" && pwd -P)"
+  if [ -f "$STATE/terraform.tfstate" ] && [ -f "$STATE/folder" ] && [ "$(cat "$STATE/folder")" != "$here" ]; then
+    echo "$STATE belongs to $(cat "$STATE/folder"), not $here: nothing was changed." >&2
+    echo "  a copy of a server folder: delete $INV/.hostkit/ (it holds the original's machine)" >&2
+    echo "  the same folder, moved: record its new place with: echo '$here' > '$STATE/folder'" >&2
+    exit 2
+  fi
+  printf '%s\n' "$here" > "$STATE/folder"
   "${tf[@]}" init -input=false >/dev/null
   if [ -f "$STATE/terraform.tfstate" ]; then
     # Forget a machine deleted elsewhere (e.g. test-server down), then refuse
