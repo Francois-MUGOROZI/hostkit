@@ -128,11 +128,14 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
   fi
   printf '%s\n' "$here" > "$STATE/folder"
   "${tf[@]}" init -input=false >/dev/null
-  if [ -f "$STATE/terraform.tfstate" ]; then
+  holds_machine() { "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; }
+  # State left by a create that failed holds no machine: nothing to refresh
+  # (Terraform refuses a refresh-only plan there).
+  if [ -f "$STATE/terraform.tfstate" ] && holds_machine; then
     # Forget a machine deleted elsewhere (e.g. test-server down), then refuse
     # to touch one that still exists unless asked to.
     "${tf[@]}" apply -refresh-only -input=false -auto-approve "${tfvars[@]}" >/dev/null
-    if "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; then
+    if holds_machine; then
       held="$("${tf[@]}" state show -no-color digitalocean_droplet.server 2>/dev/null \
         | sed -nE 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"(.*)"$/\1/p' | head -1)"
       ip="$("${tf[@]}" output -raw ip 2>/dev/null || echo "address unknown")"
