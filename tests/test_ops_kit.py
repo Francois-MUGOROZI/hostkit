@@ -128,6 +128,7 @@ def certs(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "CERTS_LIVE", str(root / "config" / "edge" / "certs"))
     monkeypatch.setattr(ops, "NGINX_UID", os.getuid())
     monkeypatch.setattr(ops, "NGINX_GID", os.getgid())
+    monkeypatch.setattr(ops, "CERTS_UID", os.getuid())
     return types.SimpleNamespace(root=root, src=src, bundle=bundle, live=root / "config" / "edge" / "certs")
 
 
@@ -203,7 +204,7 @@ def test_a_failing_staged_test_leaves_the_live_edge_untouched(certs, monkeypatch
     (certs.src / "privkey.pem").write_text("KEY-THAT-DOES-NOT-MATCH")
     calls = nginx_env(monkeypatch, tmp_path, staged_rc=1, live_rc=0)
     with pytest.raises(SystemExit) as e:
-        ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan))
+        ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan, image="nginx:test"))
     assert "the live edge is untouched" in str(e.value) and "key values mismatch" in str(e.value)
     assert (live / "nginx.conf").read_text() == "OLD" and (certs.live / "shop.key").read_text() == "KEY-1"
     assert not (certs.live.parent / "certs.staged").exists()
@@ -220,7 +221,7 @@ def test_a_live_refusal_puts_back_the_previous_config_and_certificates(certs, mo
     (certs.src / "fullchain.pem").write_text("CERT-2")
     nginx_env(monkeypatch, tmp_path, staged_rc=0, live_rc=1)
     with pytest.raises(SystemExit) as e:
-        ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan))
+        ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan, image="nginx:test"))
     assert "previous config put back" in str(e.value)
     assert (live / "nginx.conf").read_text() == "OLD" and (certs.live / "shop.crt").read_text() == "CERT-1"
 
@@ -229,7 +230,7 @@ def test_new_certificates_are_installed_then_nginx_reloads(certs, monkeypatch, t
     plan = ops.certs_plan(str(certs.bundle))
     live_config(tmp_path, "OLD")
     calls = nginx_env(monkeypatch, tmp_path, staged_rc=0, live_rc=0)
-    ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan))
+    ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan, image="nginx:test"))
     assert (certs.live / "shop.crt").read_text() == "CERT-1" and (certs.live / "shop.key").read_text() == "KEY-1"
     assert any("reload" in c for c in calls)
 
@@ -238,7 +239,7 @@ def test_a_running_nginx_without_the_certificate_folder_waits_for_the_recreate(c
     plan = ops.certs_plan(str(certs.bundle))
     live_config(tmp_path, "OLD")
     calls = nginx_env(monkeypatch, tmp_path, staged_rc=0, live_rc=1, mounts=("/etc/nginx/kit",))
-    ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan))
+    ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan, image="nginx:test"))
     assert "no certificate folder yet" in capsys.readouterr().out
     assert not any(c[:2] == ["docker", "exec"] for c in calls)
 
@@ -252,3 +253,109 @@ def test_install_refuses_a_missing_certificate_before_copying_anything(certs, mo
         ops.cmd_install(types.SimpleNamespace(bundle=str(certs.bundle), confirm_remove="", dry_run=False))
     assert "nothing installed: certificate files missing" in str(e.value) and "privkey.pem" in str(e.value)
     assert not (certs.root / "stacks").exists()
+
+
+
+def test_certificate_files_belong_to_root_and_nginx_reads_them_through_its_group(certs):
+    plan = ops.certs_plan(str(certs.bundle))
+    ops.swap_certs(ops.stage_certs(plan))
+    for p in (certs.live, certs.live / "shop.crt", certs.live / "shop.key"):
+        st = os.stat(p)
+        assert (st.st_uid, st.st_gid) == (ops.CERTS_UID, ops.NGINX_GID)
+    assert os.stat(certs.live).st_mode & 0o777 == 0o750
+
+
+def test_a_symlink_planted_in_the_certificate_folder_is_refused(certs, tmp_path):
+    plan = ops.certs_plan(str(certs.bundle))
+    ops.swap_certs(ops.stage_certs(plan))
+    victim = tmp_path / "victim"
+    victim.write_text("root's file")
+    os.symlink(victim, certs.live / "evil.crt")
+    with pytest.raises(SystemExit) as e:
+        ops.swap_certs(ops.stage_certs(plan))
+    assert "symlinks in" in str(e.value) and victim.read_text() == "root's file"
+
+
+def test_a_link_at_the_temporary_name_is_never_followed(certs, tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("root's file")
+    certs.live.mkdir(parents=True)
+    os.symlink(victim, certs.live / "shop.crt.kit-new")
+    ops.place_file(str(certs.src / "fullchain.pem"), str(certs.live / "shop.crt"), 0o644)
+    assert victim.read_text() == "root's file" and (certs.live / "shop.crt").read_text() == "CERT-1"
+    assert not (certs.live / "shop.crt").is_symlink()
+
+
+CADDY_EDGE = "services:\n  caddy:\n    labels:\n      kit.role: tls-edge\n  nginx: {}\n"
+PROXY_EDGE = "services:\n  nginx:\n    ports:\n    - 0.0.0.0:80:8080\n"
+CERTS_EDGE = "services:\n  nginx:\n    ports:\n    - 0.0.0.0:80:8080\n    - 0.0.0.0:443:8443\n"
+
+
+def test_edge_mode_is_read_from_the_rendered_compose():
+    assert [ops.edge_mode(t) for t in (CADDY_EDGE, PROXY_EDGE, CERTS_EDGE)] == ["caddy", "proxy", "certs"]
+
+
+@pytest.fixture
+def switch(tmp_path, monkeypatch):
+    """A server with a caddy-mode edge running, and a bundle for proxy mode."""
+    root = tmp_path / "root"
+    stacks = root / "stacks"
+    (stacks / "edge").mkdir(parents=True)
+    (stacks / "edge" / "compose.yml").write_text(CADDY_EDGE)
+    (root / "config" / "edge" / "nginx").mkdir(parents=True)
+    (root / "config" / "edge" / "nginx" / "nginx.conf").write_text("CADDY MODE")
+    bundle = tmp_path / "bundle"
+    (bundle / "stacks" / "edge").mkdir(parents=True)
+    (bundle / "stacks" / "edge" / "compose.yml").write_text(PROXY_EDGE)
+    (bundle / "config" / "edge" / "nginx").mkdir(parents=True)
+    (bundle / "config" / "edge" / "nginx" / "nginx.conf").write_text("PROXY MODE")
+    events = []
+    monkeypatch.setattr(ops, "ROOT", str(root))
+    monkeypatch.setattr(ops, "STACKS", str(stacks))
+    monkeypatch.setattr(ops, "CERTS_LIVE", str(root / "config" / "edge" / "certs"))
+    monkeypatch.setattr(ops, "lifecycle_plan", lambda src=None: [])
+    monkeypatch.setattr(ops, "nginx_image", lambda d: "nginx:test")
+    monkeypatch.setattr(ops, "edge_containers", lambda: {"nginx": {
+        "Name": "/edge-nginx-1", "State": {"Status": "running"}, "Mounts": [{"Destination": "/etc/nginx/kit"}]}})
+    monkeypatch.setattr(ops, "cmd_volumes", lambda _: events.append("volumes"))
+    monkeypatch.setattr(ops, "wait_healthy", lambda s, t: True)
+
+    def compose(stack, *args, **kw):
+        events.append(("compose", stack, args[0], (stacks / "edge" / "compose.yml").read_text()))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(ops, "compose", compose)
+    return types.SimpleNamespace(root=root, stacks=stacks, bundle=bundle, events=events)
+
+
+def docker_stub(monkeypatch, events, staged_rc=0):
+    def run(args, check=True, **kw):
+        events.append(("run", tuple(args[:3]) if args[:2] != ["docker", "exec"] else tuple(args)))
+        return types.SimpleNamespace(returncode=staged_rc if args[:3] == ["docker", "run", "--rm"] else 0,
+                                     stdout="", stderr="nginx: [emerg] bad")
+    monkeypatch.setattr(ops, "run", run)
+
+
+def test_a_mode_switch_recreates_the_edge_instead_of_reloading_it(switch, monkeypatch):
+    docker_stub(monkeypatch, switch.events)
+    ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert not any(e[0] == "run" and "reload" in e[1] for e in switch.events if isinstance(e, tuple))
+    ups = [e for e in switch.events if isinstance(e, tuple) and e[0] == "compose" and e[2] == "up"]
+    assert len(ups) == 1 and ups[0][1] == "edge" and ups[0][3] == PROXY_EDGE    # new compose in place first
+    assert (switch.root / "config" / "edge" / "nginx" / "nginx.conf").read_text() == "PROXY MODE"
+
+
+def test_without_a_mode_switch_the_running_nginx_reloads(switch, monkeypatch):
+    (switch.bundle / "stacks" / "edge" / "compose.yml").write_text(CADDY_EDGE)
+    docker_stub(monkeypatch, switch.events)
+    ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert any(e[0] == "run" and "reload" in e[1] for e in switch.events if isinstance(e, tuple))
+    assert not any(isinstance(e, tuple) and e[0] == "compose" for e in switch.events)
+
+
+def test_a_failing_staged_test_installs_nothing_not_even_the_edge_compose(switch, monkeypatch):
+    docker_stub(monkeypatch, switch.events, staged_rc=1)
+    with pytest.raises(SystemExit) as e:
+        ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert "nothing installed" in str(e.value)
+    assert (switch.stacks / "edge" / "compose.yml").read_text() == CADDY_EDGE
+    assert (switch.root / "config" / "edge" / "nginx" / "nginx.conf").read_text() == "CADDY MODE"
