@@ -204,7 +204,7 @@ def test_a_failing_staged_test_leaves_the_live_edge_untouched(certs, monkeypatch
     calls = nginx_env(monkeypatch, tmp_path, staged_rc=1, live_rc=0)
     with pytest.raises(SystemExit) as e:
         ops.cmd_nginx(types.SimpleNamespace(staged=staged_config(tmp_path, "NEW"), certs=plan))
-    assert "nothing installed, the live edge is untouched" in str(e.value) and "key values mismatch" in str(e.value)
+    assert "the live edge is untouched" in str(e.value) and "key values mismatch" in str(e.value)
     assert (live / "nginx.conf").read_text() == "OLD" and (certs.live / "shop.key").read_text() == "KEY-1"
     assert not (certs.live.parent / "certs.staged").exists()
     staged_test = calls[0]

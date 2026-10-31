@@ -766,7 +766,7 @@ def cmd_nginx(a):
     if t.returncode != 0:
         if staged_certs:
             shutil.rmtree(staged_certs, ignore_errors=True)
-        sys.exit(f"kit: nothing installed, the live edge is untouched: the new nginx config"
+        sys.exit(f"kit: the live edge is untouched (config and certificates): the new nginx config"
                  f"{' or certificates' if plan else ''} failed nginx -t:\n{(t.stderr or t.stdout).strip()}")
     backup = live + ".previous"
     if os.path.isdir(live):

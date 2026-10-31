@@ -48,8 +48,11 @@ kit:
 - `proxy`: required. Only these addresses (and localhost) may connect at
   all: nginx answers anyone else 403. Docker publishes port 80 past the
   host's firewall, so nginx does this itself. A proxy on the same host (for
-  example `cloudflared`) arrives from Docker's gateway address on the edge
-  network (`172.23.0.1` with the default subnet): list that address.
+  example `cloudflared`) arrives from a Docker gateway address of one of
+  nginx's networks, the one Docker routes the published port through (on a
+  test server, `172.20.0.1`, the apps network's). The line nginx logs for a
+  refused request (403 in `access.log` or the app's log) shows the address
+  to list.
 - `certs`: optional, for a CDN in front that connects with your origin
   certificate.
 
