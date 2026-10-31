@@ -25,6 +25,16 @@ security_schedule:
   apps: "*-*-* 07:30:00"
 security_remind_hours: 24
 
+# edge.tls: certs only: a daily check emails when a certificate nginx serves
+# expires within security_cert_warn_days (kit-security certs).
+security_certs_schedule: "*-*-* 06:45:00"
+security_cert_warn_days: 21
+# Every check this server runs: the schedule above, plus certs in certs mode.
+security_timers: >-
+  {{ security_schedule | combine({'certs': security_certs_schedule}
+     if (kit | default({})).edge | default({}) is mapping and ((kit | default({})).edge | default({})).tls | default('caddy') == 'certs'
+     else {}) }}
+
 # The daily apps check reads each app's nginx log in 10-minute periods. A
 # period is bad when, with at least min_requests requests, at least
 # min_errors and error_percent % were server errors (5xx), or at least

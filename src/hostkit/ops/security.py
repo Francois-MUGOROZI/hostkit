@@ -11,6 +11,8 @@
   kit-security digest   weekly: what was tried against the server
   kit-security apps     daily: apps whose server errors or slowness lasted
                         (visitors the edge refused left out)
+  kit-security certs    daily (edge.tls: certs): certificates nginx serves that
+                        expire within CERT_WARN_DAYS
 
   --show                print the report only: nothing sent, nothing remembered
 
@@ -63,6 +65,7 @@ DEFAULTS = {
     "APPS_SLOW_PERCENT": "20",
     "APPS_MIN_MINUTES": "30",
     "ALERT": "kit-alert",
+    "CERT_WARN_DAYS": "21",
 }
 
 # Names from the Aug-Oct 2026 compromise (infra-security-sweep skill) and
@@ -867,15 +870,59 @@ def cmd_apps(conf, show):
              show)
 
 
+# --- certificates (edge.tls: certs) --------------------------------------------
+
+def cert_expiry(path):
+    """When a PEM certificate file expires (UTC), or None if openssl cannot read it."""
+    out = run(["openssl", "x509", "-enddate", "-noout", "-in", path], check=False).strip()
+    if not out.startswith("notAfter="):
+        return None
+    return dt.datetime.strptime(out.split("=", 1)[1].replace("  ", " "), "%b %d %H:%M:%S %Y %Z").replace(
+        tzinfo=dt.timezone.utc)
+
+
+def cert_findings(certs_dir, now, warn_days):
+    findings = {}
+    for path in sorted(glob.glob(os.path.join(certs_dir, "*.crt"))):
+        end = cert_expiry(path)
+        name = os.path.basename(path)
+        if end is None:
+            findings[f"cert|{name}|unreadable"] = f"edge: {name} is not a certificate openssl can read"
+            continue
+        days = (end - now).total_seconds() / 86400
+        if days <= warn_days:
+            when = "expired" if days < 0 else f"expires in {int(days)} days"
+            findings[f"cert|{name}|{end:%Y-%m-%d}"] = f"edge: {name} {when} ({end:%Y-%m-%d %H:%M} UTC)"
+    return findings
+
+
+def cmd_certs(conf, show):
+    state, report = State(conf, "certs"), Report(conf, "certs", show)
+    certs_dir = os.path.join(os.path.dirname(conf["STACKS_DIR"].rstrip("/")), "config", "edge", "certs")
+    report.add(f"kit-security certs ({certs_dir}), {utcnow():%Y-%m-%d %H:%M} UTC")
+    findings = cert_findings(certs_dir, utcnow(), int(conf["CERT_WARN_DAYS"]))
+    for text in sorted(findings.values()):
+        report.finding(text)
+    if not findings:
+        report.add(f"no certificate expires within {conf['CERT_WARN_DAYS']} days")
+    report.write()
+    notify(conf, state, findings, [], "certificates expire soon",
+           "Replace the files in <root_dir>/infra/certs/ (renew, or get new ones from\n"
+           "the provider), then run `hostkit deploy <server-folder>`: the deploy\n"
+           "checks them with nginx before they replace the ones it serves.", show)
+    if not show:
+        state.save()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="kit-security", description=__doc__.split("\n")[0])
-    ap.add_argument("check", choices=["watch", "files", "images", "digest", "apps"])
+    ap.add_argument("check", choices=["watch", "files", "images", "digest", "apps", "certs"])
     ap.add_argument("--show", action="store_true", help="print the report; send and remember nothing")
     a = ap.parse_args(argv)
     conf = load_conf()
     os.umask(0o077)
     {"watch": cmd_watch, "files": cmd_files, "images": cmd_images, "digest": cmd_digest,
-     "apps": cmd_apps}[a.check](conf, a.show)
+     "apps": cmd_apps, "certs": cmd_certs}[a.check](conf, a.show)
 
 
 if __name__ == "__main__":

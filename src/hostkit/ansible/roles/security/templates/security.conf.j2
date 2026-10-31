@@ -12,3 +12,6 @@ NGINX_LOG_DIR="/var/log/nginx"
 {% for k, v in security_apps.items() %}
 APPS_{{ k | upper }}="{{ v }}"
 {% endfor %}
+{% if 'certs' in security_timers %}
+CERT_WARN_DAYS="{{ security_cert_warn_days }}"
+{% endif %}
