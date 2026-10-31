@@ -36,6 +36,8 @@ settings key keep their names).
   `<server-folder>/.hostkit/terraform/` (git must ignore `.hostkit/`). It
   refuses while that state still holds a machine (refreshed first, so one
   deleted elsewhere is forgotten): use `--address`, or `--replace`.
+- `test-server down` waits until the droplet is gone, so a `rebuild --create`
+  right after it no longer sees the deleted machine.
 - `updates_schedule` defaults to the first Sunday of the month at 04:00 in the
   server's own timezone (it was a fixed timezone). Add a zone name to pin one.
 - The MinIO engine has no default image: upstream stopped publishing images.

@@ -77,6 +77,13 @@ down() {
   [ -n "$id" ] || { echo "no $TAG droplet named $1" >&2; exit 1; }
   local ip; ip="$(droplet_field "$1" PublicIPv4)"
   dctl compute droplet delete "$id" --force
+  # The API keeps answering for the droplet for a few seconds after the
+  # delete; wait it out so what runs next (e.g. rebuild --create, which
+  # refreshes its state) sees it gone.
+  for _ in $(seq 1 30); do
+    dctl compute droplet get "$id" --format ID --no-header >/dev/null 2>&1 || break
+    sleep 2
+  done
   if [ -n "$ip" ]; then ssh-keygen -R "$ip" >/dev/null 2>&1 || true; fi
   echo "destroyed $1"
 }
