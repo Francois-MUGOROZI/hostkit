@@ -43,7 +43,8 @@ Prerequisites on your machine:
 
 ```bash
 # 1. A server folder, anywhere in your own repository
-cp -r "$(hostkit path)/examples/hello-server" ./my-server
+cp -R "$(hostkit path)/examples/hello-server" ./my-server && chmod -R u+w ./my-server
+#    (chmod: files copied from the install keep its modes, which may be read-only)
 #    edit my-server/hosts.yml (address) and my-server/host_vars/my-server.yml
 #    (ssh_admin_keys, kit.edge.acme_email, the engines), and my-server/apps/
 

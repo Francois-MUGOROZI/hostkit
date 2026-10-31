@@ -21,7 +21,8 @@ Before pushing, run the checks your CI should run on every pull request:
 
 Each server has its own folder holding only its values; everything else comes
 from each role's `defaults/main.yml`. To set up a new server, copy
-`examples/hello-server` and edit it. A machine is taken over once with
+`examples/hello-server` (`cp -R "$(hostkit path)/examples/hello-server" <folder>
+&& chmod -R u+w <folder>`: the copy keeps the install's modes) and edit it. A machine is taken over once with
 `hostkit bootstrap`, or the whole way by `hostkit rebuild` (see
 [`docs/rebuild-server.md`](../../../docs/rebuild-server.md)). The scripts are described in
 [`ops/README.md`](../ops/README.md).
