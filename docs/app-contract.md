@@ -114,7 +114,10 @@ Adding a domain is one line under `hosts`. The same line produces the nginx
 `server_name` and the certificate allowlist entry, so the two cannot drift
 apart. DNS can point at the server after the deploy
 ([edge.md](edge.md#a-new-domain)). A hostname belongs to one site of one
-app: the render refuses a second.
+app: the render refuses a second. On a server with `edge.tls: certs`, a new
+host also needs a certificate entry covering it in the server's
+`kit.edge.certs` ([edge.md](edge.md#certs)); the render says which site lacks
+one.
 
 ### `security`
 

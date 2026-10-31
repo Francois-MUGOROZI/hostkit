@@ -4,6 +4,43 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.2.0 — 2026-10-31
+
+### Added
+- `edge.tls: caddy | proxy | certs` chooses what terminates TLS in front of
+  nginx ([docs/edge.md](docs/edge.md#what-terminates-tls)). `caddy` stays the
+  default and renders exactly as before.
+  - `proxy`: another proxy in front (CDN, tunnel, load balancer). No Caddy;
+    nginx publishes port 80 and refuses (403) any connection that is not
+    from `edge.trusted_proxies` or localhost; the visitor's address and
+    scheme come from the proxy; plain HTTP at the proxy gets a 301.
+  - `certs`: nginx terminates TLS with certificate files you supply
+    (`edge.certs`, under `<root_dir>/infra/certs/`). No Caddy; nginx publishes
+    80 (301 to HTTPS) and 443. Each deploy stages the files, tests them with
+    the new config as nginx's user, and only then swaps them in, keeping the
+    previous set; a missing file or a mismatched key and certificate stops
+    the deploy with the live edge untouched. A daily check emails when a
+    certificate expires within 21 days.
+- `edge.trusted_proxies`: proxies (CIDR) trusted to say who the visitor is.
+  With `caddy`, Caddy's `trusted_proxies` and nginx's real-IP ranges both
+  get them, so logs and rate limits see the visitor behind a CDN.
+- `hostkit validate` and the edge test cover `proxy` (the probe stands in
+  as the trusted proxy; an untrusted client must get 403) and `certs`
+  (self-signed stand-ins; TLS probes per site name).
+
+### Changed
+- Caddy's data volume is backed up only in `caddy` mode.
+- `rebuild --create` records which server folder its Terraform state belongs
+  to and refuses state from another folder, also a copy with the same name
+  (and says how to re-own a folder that moved).
+- Host setup (the `docker` role) creates `/var/log/nginx` and
+  `/var/cache/nginx` with nginx's ownership, so a rebuild's restore no longer
+  starts the edge on root-owned folders (nginx restarted until the deploy).
+
+### Fixed
+- No Ansible deprecation warning ("PluginLoader with aliases", removed in
+  ansible-core 2.25) when the model is built.
+
 ## 0.1.0 — 2026-10-31
 
 First release. hostkit is extracted from an existing infrastructure
