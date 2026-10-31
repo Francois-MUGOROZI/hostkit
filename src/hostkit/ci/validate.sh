@@ -137,8 +137,9 @@ check_edge() {
   local inv out rc=0 args
   for inv in $(kit_inventories); do
     [ -f "$inv/edge-responses.txt" ] || continue
-    # Per-inventory probe options (e.g. --real for a service an app serves
-    # itself, --extra-host for names that must be refused), one per line.
+    # Per-folder probe options (e.g. --real apps/<app>/compose.yml:<service>
+    # for a service an app serves itself, --extra-host for names that must be
+    # refused), one per line. Paths are relative to the server folder.
     args=()
     if [ -f "$inv/edge-test.args" ]; then
       local line parts
@@ -150,7 +151,7 @@ check_edge() {
     out="$(mktemp)"
     # The test network takes a free subnet when the edge's own is taken locally
     # (KIT_EDGE_TEST_SUBNET forces one).
-    if ! (python3 "$HERE/edge-test/edge-test.py" --config "$inv/rendered/config/edge/nginx" \
+    if ! (cd "$inv" && python3 "$HERE/edge-test/edge-test.py" --config "$inv/rendered/config/edge/nginx" \
          --image "$(edge_image "$inv")" --subnet "${KIT_EDGE_TEST_SUBNET:-auto}" ${args[@]+"${args[@]}"}) >"$out"; then
       echo "BAD  $inv: the edge test did not run"; rc=1
     elif diff -u "$inv/edge-responses.txt" "$out"; then

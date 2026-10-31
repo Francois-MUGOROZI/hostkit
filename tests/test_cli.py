@@ -331,3 +331,19 @@ def test_render_writes_nothing_inside_a_read_only_install(tmp_path):
     finally:
         for p in [pkg, *pkg.rglob("*")]:
             p.chmod(p.stat().st_mode | stat.S_IWUSR)
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="the edge test needs Docker")
+def test_edge_test_args_paths_are_relative_to_the_server_folder(tmp_path):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    compose = folder / "apps" / "hello" / "compose.yml"
+    # The real container gets no env files from the edge test: drop them.
+    compose.write_text(compose.read_text().replace("    env_file:\n      - ${APP_DIR}/.env\n", ""))
+    (folder / "edge-test.args").write_text("--real apps/hello/compose.yml:hello-web\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    r = subprocess.run(["bash", str(HOME / "ci" / "validate.sh"), str(folder), "edge", "--update"],
+                       cwd=elsewhere, env=cli.child_env(__version__), capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    assert "did not run" not in r.stdout
