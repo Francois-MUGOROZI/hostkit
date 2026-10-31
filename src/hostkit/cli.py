@@ -281,7 +281,13 @@ def run(argv):
     check_dev(op, version)
     if op in SECRETS_USERS:
         check_secrets()
-    return subprocess.call(command(op, args), env=child_env(version))
+    # The child replaces this process: Ctrl-C and other signals reach it
+    # directly (a terraform apply finishes its own cleanup), and its exit
+    # status is the command's.
+    argv = command(op, args)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execvpe(argv[0], argv, child_env(version))
 
 
 def main():

@@ -7,6 +7,7 @@ written to.
 """
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -347,3 +348,25 @@ def test_edge_test_args_paths_are_relative_to_the_server_folder(tmp_path):
                        cwd=elsewhere, env=cli.child_env(__version__), capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     assert "did not run" not in r.stdout
+
+
+def test_the_child_replaces_the_command(tmp_path, monkeypatch):
+    folder = server(tmp_path, __version__)
+    seen = {}
+    monkeypatch.setattr(cli, "build_version", lambda: __version__)
+    monkeypatch.setattr(cli.os, "execvpe", lambda f, argv, env: seen.update(f=f, argv=argv, env=env))
+    cli.run(["render", str(folder), "--check"])
+    assert seen["argv"] == cli.command("render", [str(folder), "--check"]) and seen["f"] == "ansible-playbook"
+    assert seen["env"]["HOSTKIT_BUILD"] == __version__
+
+
+def test_ctrl_c_reaches_the_child_and_its_status_is_kept(tmp_path):
+    script = tmp_path / "slow.sh"
+    script.write_text("trap 'echo interrupted; exit 7' INT\necho ready\nsleep 30 >/dev/null & wait\n")
+    code = ("import sys; from hostkit import cli; "
+            f"cli.SCRIPTS['test-server'] = {str(script)!r}; sys.argv = ['hostkit', 'test-server']; cli.main()")
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == "ready"
+    p.send_signal(signal.SIGINT)
+    out, _ = p.communicate(timeout=10)
+    assert "interrupted" in out and p.returncode == 7
