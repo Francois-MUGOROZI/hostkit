@@ -31,7 +31,7 @@ export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
 export HOME="$WORK/home" UV_TOOL_DIR="$WORK/tools" UV_TOOL_BIN_DIR="$WORK/bin"
 export UV_CACHE_DIR="$WORK/cache" UV_PYTHON_INSTALL_DIR="$WORK/python"
 unset VIRTUAL_ENV PYTHONPATH ANSIBLE_CONFIG ANSIBLE_COLLECTIONS_PATH ANSIBLE_COLLECTIONS_PATHS
-"$UV" tool install --quiet --python ">=3.12" "$wheel"
+"$UV" tool install --quiet --python ">=3.12,<3.15" "$wheel"
 export PATH="$WORK/bin:/usr/bin:/bin:$DOCKER_DIR"
 
 got="$(hostkit --version)"

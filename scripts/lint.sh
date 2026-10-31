@@ -28,7 +28,7 @@ check_shell() {
 check_ansible() {
   local pb="$ROOT/src/hostkit/ansible"
   (cd "$pb" && ANSIBLE_CONFIG="$pb/ansible.cfg" \
-    uvx --quiet --from ansible-lint==26.10.1 --with ansible==14.5.0 ansible-lint --offline \
+    uvx --quiet --python 3.12 --from ansible-lint==26.10.1 --with ansible==14.5.0 ansible-lint --offline \
       host.yml bootstrap.yml render.yml deploy.yml)
 }
 
