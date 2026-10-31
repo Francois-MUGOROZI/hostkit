@@ -282,6 +282,7 @@ def test_an_existing_machine_is_refused(rebuild_env):
     (folder.parent / ".gitignore").write_text(".hostkit/\n")
     (folder / ".hostkit" / "terraform").mkdir(parents=True)
     (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")
     (stub / "has-machine").write_text("")
     r = run()
     assert r.returncode == 2 and "droplet srv already exists" in r.stderr and "203.0.113.9" in r.stderr
@@ -306,6 +307,7 @@ def test_replace_rebuilds_an_existing_machine_on_purpose(rebuild_env):
     (folder.parent / ".gitignore").write_text(".hostkit/\n")
     (folder / ".hostkit" / "terraform").mkdir(parents=True)
     (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")
     (stub / "has-machine").write_text("")
     run("--replace")
     assert "-replace=digitalocean_droplet.server" in log.read_text()
@@ -496,6 +498,8 @@ def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
     assert "/caddy/ask" not in answers
     if mode == "proxy":
         assert "hello.example.com GET / untrusted -> 403" in answers
+        assert "hello.example.com POST / untrusted -> 403" in answers
+        assert "hello.example.com POST /.well-known/csp-report untrusted -> 403" in answers
         assert "hello.example.com GET / plain-http-at-proxy -> 301" in answers
         assert "x-real-ip='198.51.100.7'" in answers           # the visitor, from the trusted proxy
     else:
@@ -543,3 +547,19 @@ def test_state_left_by_a_failed_create_is_not_refreshed(rebuild_env):
     r = run()
     calls = log.read_text()
     assert "-refresh-only" not in calls and "applied" in calls and "already exists" not in r.stderr
+
+
+def test_state_from_before_the_folder_record_with_a_machine_must_be_adopted_explicitly(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    for extra in ([], ["--replace"]):
+        r = run(*extra)
+        assert r.returncode == 2 and "records no server folder" in r.stderr and "echo '" in r.stderr
+    assert not (folder / ".hostkit" / "terraform" / "folder").exists()
+    assert "-replace=" not in log.read_text() and "applied" not in log.read_text()
+    (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")   # adopted
+    run("--replace")
+    assert "-replace=digitalocean_droplet.server" in log.read_text()

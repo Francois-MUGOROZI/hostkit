@@ -475,3 +475,10 @@ def test_certs_mode_publishes_80_and_443_and_mounts_the_certificates_read_only()
     assert f"{ROOT}/config/edge/certs:/etc/nginx/certs:ro" in nginx["volumes"]
     assert m["edge"]["certs"] == [dict(CERT, name="shop.example.com")]
     assert "edge_caddy_data" not in m["backup"]["volumes"]
+
+
+def test_ipv6_is_refused_outside_caddy_mode():
+    for mode, extra in (("proxy", {"trusted_proxies": ["203.0.113.0/24"]}), ("certs", {"certs": [CERT]})):
+        errors = build(one_site(), {"shop": compose()}, tls(mode, ipv6=True, **extra))["errors"]
+        assert any(e.startswith("kit.edge.ipv6") for e in errors), mode
+    assert build(one_site(), {"shop": compose()}, tls("caddy", ipv6=True))["errors"] == []

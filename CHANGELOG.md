@@ -19,8 +19,14 @@ operated with (`hostkit_version`).
     80 (301 to HTTPS) and 443. Each deploy stages the files, tests them with
     the new config as nginx's user, and only then swaps them in, keeping the
     previous set; a missing file or a mismatched key and certificate stops
-    the deploy with the live edge untouched. A daily check emails when a
-    certificate expires within 21 days.
+    the deploy before anything is installed. The files are root-owned and
+    read by nginx through its group; a symlink in their folder is refused.
+    A daily check emails when a certificate expires within 21 days (its timer
+    is removed again outside certs mode).
+  - Changing the mode recreates the edge during the deploy, before any other
+    stack, so the old front never runs with the new mode's config; then
+    `hostkit host --tags security,backup` updates the backup list and the
+    expiry check. `edge.ipv6` is refused with `proxy` and `certs` for now.
 - `edge.trusted_proxies`: proxies (CIDR) trusted to say who the visitor is.
   With `caddy`, Caddy's `trusted_proxies` and nginx's real-IP ranges both
   get them, so logs and rate limits see the visitor behind a CDN.
@@ -32,7 +38,10 @@ operated with (`hostkit_version`).
 - Caddy's data volume is backed up only in `caddy` mode.
 - `rebuild --create` records which server folder its Terraform state belongs
   to and refuses state from another folder, also a copy with the same name
-  (and says how to re-own a folder that moved).
+  (and says how to re-own a folder that moved). State from before 0.2.0 that
+  holds a machine is refused until adopted with the printed command.
+- The new nginx config is tested before anything of a deploy is installed
+  (it was tested after the other files were copied).
 - Host setup (the `docker` role) creates `/var/log/nginx` and
   `/var/cache/nginx` with nginx's ownership, so a rebuild's restore no longer
   starts the edge on root-owned folders (nginx restarted until the deploy).

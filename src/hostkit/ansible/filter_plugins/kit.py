@@ -538,6 +538,8 @@ class Model:
                 proxies.append(str(ipaddress.ip_network(str(c), strict=False)))
             except ValueError:
                 self.err("kit.edge.trusted_proxies", f"{c!r} is not an address or CIDR range")
+        if tls != "caddy" and e.get("ipv6"):
+            self.err("kit.edge.ipv6", f"not supported with tls: {tls} yet (nginx listens on IPv4 there)")
         if tls == "proxy" and not (e.get("trusted_proxies") or []):
             self.err("kit.edge.trusted_proxies", "required with tls: proxy (the addresses the proxy connects from)")
         certs = []

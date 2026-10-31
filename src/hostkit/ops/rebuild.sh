@@ -120,13 +120,13 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
   # The folder this state belongs to: a copy of the server folder (same name
   # or not) carries the original's state and must never act on its machine.
   here="$(cd "$INV" && pwd -P)"
-  if [ -f "$STATE/terraform.tfstate" ] && [ -f "$STATE/folder" ] && [ "$(cat "$STATE/folder")" != "$here" ]; then
-    echo "$STATE belongs to $(cat "$STATE/folder"), not $here: nothing was changed." >&2
+  recorded=""; [ -f "$STATE/folder" ] && recorded="$(cat "$STATE/folder")"
+  if [ -f "$STATE/terraform.tfstate" ] && [ -n "$recorded" ] && [ "$recorded" != "$here" ]; then
+    echo "$STATE belongs to $recorded, not $here: nothing was changed." >&2
     echo "  a copy of a server folder: delete $INV/.hostkit/ (it holds the original's machine)" >&2
     echo "  the same folder, moved: record its new place with: echo '$here' > '$STATE/folder'" >&2
     exit 2
   fi
-  printf '%s\n' "$here" > "$STATE/folder"
   "${tf[@]}" init -input=false >/dev/null
   holds_machine() { "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; }
   # State left by a create that failed holds no machine: nothing to refresh
@@ -146,6 +146,15 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
              "(a copy?). Remove $INV/.hostkit/ if this folder is a copy; nothing was changed." >&2
         exit 2
       fi
+      if [ -z "$recorded" ]; then
+        # Made before hostkit 0.2.0: no folder recorded, so a copy with the
+        # same name would pass every check. The operator adopts it explicitly.
+        echo "$STATE holds droplet $held ($ip) but records no server folder (made before hostkit 0.2.0):" \
+             "nothing was changed." >&2
+        echo "  if $here created it: echo '$here' > '$STATE/folder', then run again" >&2
+        echo "  if this folder is a copy: delete $INV/.hostkit/" >&2
+        exit 2
+      fi
       if [ "$REPLACE" = true ]; then
         tfvars+=(-replace=digitalocean_droplet.server)
       else
@@ -155,6 +164,7 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
       fi
     fi
   fi
+  printf '%s\n' "$here" > "$STATE/folder"          # this folder's state from now on
   "${tf[@]}" apply -input=false -auto-approve "${tfvars[@]}" | tail -3
   ADDRESS="$("${tf[@]}" output -raw ip)"; GIVEN_USER="$("${tf[@]}" output -raw user)"; PORT="$("${tf[@]}" output -raw port)"
 fi

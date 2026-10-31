@@ -25,10 +25,18 @@ do not change.
 | `proxy` | another proxy: a CDN, a tunnel, a load balancer | nginx: 80 | the proxy's |
 | `certs` | nothing: nginx terminates TLS | nginx: 80, 443 | files you supply (`edge.certs`) |
 
-Changing the mode is a deploy (`hostkit render`, then `hostkit deploy`).
-Caddy's container is removed when it is no longer rendered; its volumes are
-kept, so going back to `caddy` keeps its certificates. Caddy's data volume is
-backed up only in `caddy` mode.
+Changing the mode:
+
+1. `hostkit render <server-folder>`, review and commit `rendered/`;
+2. `hostkit deploy <server-folder>`: the new config and certificates are
+   tested first; then the edge is recreated at once, before any other stack,
+   so the old front (Caddy, or nginx's published ports) never runs with the
+   new mode's config. Expect a few seconds without the edge. Caddy's
+   container is removed; its volumes are kept, so going back to `caddy`
+   keeps its certificates;
+3. `hostkit host <server-folder> --tags security,backup`: the backup list
+   (Caddy's data volume only in `caddy` mode) and the certificate expiry
+   check (only in `certs` mode) follow the mode only after this.
 
 ### `edge.trusted_proxies`
 
@@ -47,12 +55,30 @@ kit:
   ranges, so the logs and the rate limits see the visitor, not the CDN.
 - `proxy`: required. Only these addresses (and localhost) may connect at
   all: nginx answers anyone else 403. Docker publishes port 80 past the
-  host's firewall, so nginx does this itself. A proxy on the same host (for
-  example `cloudflared`) arrives from a Docker gateway address of one of
-  nginx's networks, the one Docker routes the published port through (on a
-  test server, `172.20.0.1`, the apps network's). The line nginx logs for a
-  refused request (403 in `access.log` or the app's log) shows the address
-  to list.
+  host's firewall, so nginx does this itself.
+- A proxy on the same host (a tunnel such as `cloudflared`): run it as a
+  container on the edge network at a fixed address, connecting to
+  `http://nginx:8080`, and trust that one address:
+
+  ```yaml
+  # the tunnel's own compose file
+  services:
+    tunnel:
+      networks:
+        edge: {ipv4_address: 172.23.0.250}
+  networks:
+    edge: {external: true, name: edge_network}
+  ```
+
+  ```yaml
+  kit:
+    edge: {tls: proxy, trusted_proxies: [172.23.0.250/32]}
+  ```
+
+  Avoid trusting a Docker gateway address instead (a proxy running on the
+  host, reaching nginx through the published port, arrives from one, e.g.
+  `172.20.0.1`): every process on the host and every container that
+  reaches the port through the gateway would be trusted too.
 - `certs`: optional, for a CDN in front that connects with your origin
   certificate.
 
@@ -94,8 +120,10 @@ kit:
   covers.
 - **The deploy** copies the files into the edge's own certificate folder,
   `<root_dir>/config/edge/certs/` (as `<first host>.crt` and `.key`),
-  owned by nginx's user (101:1001), the key readable by it only. That folder
-  is mounted read-only into nginx. First the new set goes into a separate
+  owned by root with nginx's group (1001): folder 0750, key 0640,
+  certificate 0644, so nginx reads them and cannot change them, and no other
+  account reads the key. A symlink inside that folder stops the deploy.
+  The folder is mounted read-only into nginx. First the new set goes into a separate
   staging folder and nginx tests it with the new config, as nginx's user
   (`nginx -t`: every file readable, every key matching its certificate). A
   missing file, an unreadable one or a mismatched pair stops the deploy
@@ -109,6 +137,9 @@ kit:
   no certificate (the handshake is refused). HSTS is sent as in every mode.
 - `hostkit validate` tests nginx with self-signed stand-ins for the files:
   the real ones exist only on the server.
+
+`edge.ipv6: true` works only with `caddy` for now: in `proxy` and `certs`
+modes nginx listens on IPv4, and the render refuses the combination.
 
 ## A request's path
 

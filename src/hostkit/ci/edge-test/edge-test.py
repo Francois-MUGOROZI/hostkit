@@ -263,8 +263,14 @@ def main():
         if mode == "proxy":
             # Docker publishes the port past the firewall: nginx itself refuses
             # anyone but the proxy.
-            outsider = [{"host": h, "method": "GET", "path": "/", "label": "untrusted",
-                         "headers": {k: v.replace("{host}", h) for k, v in CADDY_HEADERS.items()}} for h in names]
+            outsider = [{"host": h, "method": m, "path": path, "body": body, "label": "untrusted",
+                         "headers": {**{k: v.replace("{host}", h) for k, v in CADDY_HEADERS.items()}, **extra}}
+                        for h in names
+                        for m, path, body, extra in (
+                            ("GET", "/", None, {}),
+                            ("POST", "/", "a=1", {"Content-Type": "application/x-www-form-urlencoded"}),
+                            ("POST", "/.well-known/csp-report", '{"csp-report":{}}',
+                             {"Content-Type": "application/csp-report"}))]
             body, _, policies = out.partition("## policies\n")
             out = body + client("outsider", outsider_ip, outsider, policies=False) + "## policies\n" + policies
         if mode != "caddy":
