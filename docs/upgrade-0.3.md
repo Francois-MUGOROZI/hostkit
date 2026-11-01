@@ -35,21 +35,28 @@ usual wrapper.
 
 1. Preview, which changes nothing: `hostkit host <server-folder> --check --diff`
    and `hostkit deploy <server-folder> --check --diff`. Both report "this
-   server still uses kit-* names".
+   server still uses kit-* names" (the deploy preview still shows the files
+   that would change).
 2. `hostkit host <server-folder>`: the rename runs first (old units stopped
    and removed, folders moved with their contents, the firewall's new chain
    built before the old one is removed, the marker and the server command
    replaced), then the host roles install everything under the new names.
 3. Right after: `hostkit deploy <server-folder>`: the stacks get their new
    overlay (`hostkit.yml`) and labels, and every container is recreated in
-   the usual order (services, apps, edge).
+   the usual order (services, apps, edge). The edge is recreated right after
+   its new config is installed (its config folder moves from
+   `/etc/nginx/kit` to `/etc/nginx/hostkit`), so a deploy that stops early
+   never leaves an edge that cannot restart. A paused app's containers are
+   recreated without starting.
 4. `hostkit backup-retag <server-folder>`: the backup tags `kit-backup`,
    `kit-final` and `kit-logs` become `hostkit-*` for this server's backup
    host, with the counts per tag before and after (it stops if they differ).
    `--dry-run` shows the counts only.
 
-Whichever of `host` and `deploy` runs first does the rename; the other finds
-nothing left to rename.
+`host` goes first: it renames, then puts back the host's units (backups,
+alerts, updates, security checks). `deploy` refuses on a server that still
+has old names, with "run `hostkit host <server-folder>` first"; nothing is
+changed.
 
 ## 3. Checks
 
@@ -66,7 +73,10 @@ docker ps -a --format '{{.Names}} {{.Labels}}' | grep -E '(^| |,)kit\.'
 restic snapshots --host <backup host> --tag kit-backup,kit-final,kit-logs --compact   # after backup-retag
 ```
 
-Each prints nothing (restic: no snapshots). Then `hostkit drift` is clean,
+Each prints nothing (restic: no snapshots). One exception is expected: an
+app removed from the repository but not destroyed yet (its deploy waits for
+`-e hostkit_confirm_remove=<app>`) keeps its old `kit.yml`, `.env` and labels
+until it is destroyed. Then `hostkit drift` is clean,
 `systemctl list-timers 'hostkit*'` shows the next runs, every site answers,
 and the next nightly backup succeeds.
 
@@ -84,11 +94,14 @@ going back to 0.2.0, restore those with 0.3.0.
 In this order (rehearsed on a throwaway server; the apps stay up apart from
 the containers' recreation in step 4):
 
-1. With 0.3.0, if the backup tags were renamed:
-   `hostkit backup-retag <server-folder> --back`.
-2. On the server, with this release's script, the names back to `kit`:
+1. On the server, with this release's script, the names back to `kit`:
    `scp "$(hostkit path)/ops/rename-names.sh" root@<server>:` then
-   `ssh root@<server> bash rename-names.sh back <root_dir>`.
+   `ssh root@<server> bash rename-names.sh back <root_dir>`. The hostkit
+   timers are gone with it, so no new backup takes a `hostkit-*` tag after
+   this. An egress lockdown (rehearsal copies) moves back to
+   `kit-egress-lockdown`, on its interface, kept at boot.
+2. With 0.3.0, if the backup tags were renamed:
+   `hostkit backup-retag <server-folder> --back` (still the 0.3.0 folder).
 3. The server folder back to 0.2.0 with `git revert <upgrade commit>` (`kit:`
    key, `hostkit_version: "0.2.0"`, the 0.2.0 render). A
    `git checkout <commit> -- <folder>` would leave the newer rendered files
@@ -102,3 +115,9 @@ the containers' recreation in step 4):
    stacks' `hostkit.yml` files their `.env` no longer names.
 6. With 0.2.0: `hostkit deploy <server-folder>` once more: nothing restarts;
    it records the cleaned state, so `kit drift` is clean.
+
+0.2.0's own egress lockdown script finds its tag inside
+`hostkit-egress-lockdown`: on a server whose lockdown still has the new name,
+it reports "on" and its `off` leaves those rules in place. Step 1 moves the
+lockdown to the old name first; to lift it, use `kit-egress-lockdown off`
+after step 1, or `hostkit-egress-lockdown off` before it.
