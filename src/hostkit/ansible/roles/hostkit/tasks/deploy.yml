@@ -195,6 +195,9 @@
     enabled: "{{ hostkit_drift_timer_enabled }}"
     state: "{{ 'started' if hostkit_drift_timer_enabled else 'stopped' }}"
     daemon_reload: "{{ hostkit_drift_units.changed }}"
+  # In --check the unit files are not written: a timer this run would create
+  # (a new server, or one still on kit-* names) does not exist yet.
+  when: not (ansible_check_mode and hostkit_drift_units.changed)
 
 - name: Every stack healthy
   ansible.builtin.assert:

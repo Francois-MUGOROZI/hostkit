@@ -195,3 +195,11 @@ def test_deploy_refuses_old_names_and_only_host_renames():
     assert "`hostkit host <server-folder>` first" in refuse["ansible.builtin.fail"]["msg"]
     assert "== 'deploy'" in refuse["when"] and "not ansible_check_mode" in refuse["when"]
     assert "== 'host'" in tasks["Rename"]["when"]
+
+
+def test_the_drift_timer_is_not_asked_for_in_check_mode_before_it_exists():
+    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "hostkit" / "tasks" / "deploy.yml").read_text())
+    timer = next(t for t in tasks if t.get("name") == "Daily drift check timer")
+    assert timer["when"] == "not (ansible_check_mode and hostkit_drift_units.changed)"
+    units = next(t for t in tasks if t.get("name") == "Daily drift check units")
+    assert units["register"] == "hostkit_drift_units"
