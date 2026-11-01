@@ -118,6 +118,14 @@ first, so a machine deleted elsewhere is forgotten). Then either rebuild the
 machine in place with `--address <ip>`, or destroy and recreate it on purpose
 with `--replace`.
 
+The state records which server folder it belongs to (`.hostkit/terraform/folder`).
+A copy of the folder, even under the same name, carries the original's
+state: `--create` refuses it, also with `--replace` (delete the copy's
+`.hostkit/`). A folder that moved is re-owned with the `echo` line the
+refusal prints. State made before hostkit 0.2.0 records no folder: while it
+holds a machine, `--create` refuses until you adopt it with that same
+`echo` line.
+
 ## Another provider
 
 The machine is the only provider-specific part. A provider with an API gets

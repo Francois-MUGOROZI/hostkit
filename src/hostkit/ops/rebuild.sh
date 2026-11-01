@@ -37,7 +37,8 @@
 # --create keeps the machine's Terraform state beside the server folder
 # (<server-folder>/.hostkit/terraform/, which git must ignore). It refuses when
 # that state still holds a machine (refreshed first, so one deleted elsewhere
-# is forgotten): use --address, or --replace to rebuild it on purpose.
+# is forgotten): use --address, or --replace to rebuild it on purpose. State
+# recorded for another folder (a copy) is refused, also with --replace.
 #
 # Needs: ansible, ssh (ssh-copy-id), terraform + doctl (--create digitalocean),
 # dig. Secrets are never printed, and stored on this machine only in the
@@ -116,12 +117,25 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
   tf=(terraform -chdir="$STATE")
   tfvars=(-var "name=$NAME" -var "size=$SIZE" -var "region=$REGION"
           -var "ssh_key_fingerprints=[$(IFS=,; echo "${fps[*]}")]" -var "tags=[$tags]")
+  # The folder this state belongs to: a copy of the server folder (same name
+  # or not) carries the original's state and must never act on its machine.
+  here="$(cd "$INV" && pwd -P)"
+  recorded=""; [ -f "$STATE/folder" ] && recorded="$(cat "$STATE/folder")"
+  if [ -f "$STATE/terraform.tfstate" ] && [ -n "$recorded" ] && [ "$recorded" != "$here" ]; then
+    echo "$STATE belongs to $recorded, not $here: nothing was changed." >&2
+    echo "  a copy of a server folder: delete $INV/.hostkit/ (it holds the original's machine)" >&2
+    echo "  the same folder, moved: record its new place with: echo '$here' > '$STATE/folder'" >&2
+    exit 2
+  fi
   "${tf[@]}" init -input=false >/dev/null
-  if [ -f "$STATE/terraform.tfstate" ]; then
+  holds_machine() { "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; }
+  # State left by a create that failed holds no machine: nothing to refresh
+  # (Terraform refuses a refresh-only plan there).
+  if [ -f "$STATE/terraform.tfstate" ] && holds_machine; then
     # Forget a machine deleted elsewhere (e.g. test-server down), then refuse
     # to touch one that still exists unless asked to.
     "${tf[@]}" apply -refresh-only -input=false -auto-approve "${tfvars[@]}" >/dev/null
-    if "${tf[@]}" state list 2>/dev/null | grep -qx 'digitalocean_droplet.server'; then
+    if holds_machine; then
       held="$("${tf[@]}" state show -no-color digitalocean_droplet.server 2>/dev/null \
         | sed -nE 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"(.*)"$/\1/p' | head -1)"
       ip="$("${tf[@]}" output -raw ip 2>/dev/null || echo "address unknown")"
@@ -130,6 +144,15 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
         # that machine, not even with --replace.
         echo "$STATE holds droplet ${held:-?} ($ip), not $NAME: the state came from another server folder" \
              "(a copy?). Remove $INV/.hostkit/ if this folder is a copy; nothing was changed." >&2
+        exit 2
+      fi
+      if [ -z "$recorded" ]; then
+        # Made before hostkit 0.2.0: no folder recorded, so a copy with the
+        # same name would pass every check. The operator adopts it explicitly.
+        echo "$STATE holds droplet $held ($ip) but records no server folder (made before hostkit 0.2.0):" \
+             "nothing was changed." >&2
+        echo "  if $here created it: echo '$here' > '$STATE/folder', then run again" >&2
+        echo "  if this folder is a copy: delete $INV/.hostkit/" >&2
         exit 2
       fi
       if [ "$REPLACE" = true ]; then
@@ -141,6 +164,7 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
       fi
     fi
   fi
+  printf '%s\n' "$here" > "$STATE/folder"          # this folder's state from now on
   "${tf[@]}" apply -input=false -auto-approve "${tfvars[@]}" | tail -3
   ADDRESS="$("${tf[@]}" output -raw ip)"; GIVEN_USER="$("${tf[@]}" output -raw user)"; PORT="$("${tf[@]}" output -raw port)"
 fi

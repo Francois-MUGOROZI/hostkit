@@ -195,3 +195,27 @@ def test_only_lasting_problems_from_real_visitors_are_reported():
     assert len(shop["slots"]) == 4 and shop["errors"] == {"502 /api/x": 24}
     assert sec.periods(shop["slots"]) == ["29 08:00-08:40"]
     assert found["inbox"]["slow"] == {"/api/x": 60}
+
+
+def test_certificates_expiring_within_the_warning_window_are_findings(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("openssl"):
+        import pytest
+        pytest.skip("needs openssl")
+    for name, days in (("soon", 5), ("later", 90)):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(days), "-subj",
+                        f"/CN={name}", "-keyout", str(tmp_path / f"{name}.key"), "-out", str(tmp_path / f"{name}.crt")],
+                       check=True, capture_output=True)
+    (tmp_path / "broken.crt").write_text("not a certificate")
+    now = dt.datetime.now(dt.timezone.utc)
+    found = sec.cert_findings(str(tmp_path), now, 21)
+    texts = sorted(found.values())
+    assert any(t.startswith("edge: soon.crt expires in 4 days") or t.startswith("edge: soon.crt expires in 5 days")
+               for t in texts), texts
+    assert not any("later.crt" in t for t in texts)
+    assert "edge: broken.crt is not a certificate openssl can read" in texts
+    assert sec.cert_findings(str(tmp_path), now + dt.timedelta(days=100), 21)["cert|later.crt|" + next(
+        k.split("|")[2] for k in sec.cert_findings(str(tmp_path), now + dt.timedelta(days=100), 21) if "later" in k)
+    ].startswith("edge: later.crt expired")
+    assert sec.cert_findings(str(tmp_path / "absent"), now, 21) == {}

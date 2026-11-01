@@ -384,3 +384,101 @@ def test_app_state_paused_answers_503_and_down_is_not_served():
     assert kit.kit_stack_env(m["apps"]["shop"])["vars"]["KIT_STATE"] == "down"
     apps["shop"]["state"] = "stopped"
     assert any("state 'stopped'" in e for e in build(apps, {"shop": compose()})["errors"])
+
+
+def test_model_inputs_become_builtin_types():
+    class Tagged(str):
+        pass
+
+    class TaggedDict(dict):
+        pass
+
+    out = kit.plain(TaggedDict({Tagged("a"): [Tagged("b"), 1, True, 1.5, None, (Tagged("c"),)]}))
+    assert out == {"a": ["b", 1, True, 1.5, None, ["c"]]}
+    assert type(out) is dict and type(next(iter(out))) is str and type(out["a"][0]) is str
+    assert type(out["a"][2]) is bool
+
+
+# -- edge.tls ------------------------------------------------------------------
+
+def tls(mode, **edge):
+    return kit.merge(SERVER, {"edge": {"tls": mode, **edge}})
+
+
+CERT = {"hosts": ["shop.example.com"], "cert": "shop/fullchain.pem", "key": "shop/privkey.pem"}
+
+
+def test_caddy_is_the_default_with_its_service_and_backup_volume():
+    m = build(one_site(), {"shop": compose()})
+    assert m["errors"] == [] and m["edge"]["tls"] == "caddy"
+    assert set(m["compose"]["edge"]["services"]) == {"caddy", "nginx"}
+    assert "ports" not in m["compose"]["edge"]["services"]["nginx"]
+    assert "edge_caddy_data" in m["backup"]["volumes"]
+
+
+def test_caddy_trusted_proxies_are_normalised():
+    m = build(one_site(), {"shop": compose()}, tls("caddy", trusted_proxies=["173.245.48.0/20", "2400:cb00::/32", "10.1.2.3"]))
+    assert m["errors"] == []
+    assert m["edge"]["trusted_proxies"] == ["173.245.48.0/20", "2400:cb00::/32", "10.1.2.3/32"]
+
+
+def test_unknown_mode_and_bad_proxy_ranges_are_refused():
+    assert any(e.startswith("kit.edge.tls") for e in build(one_site(), {"shop": compose()}, tls("nginx"))["errors"])
+    errors = build(one_site(), {"shop": compose()}, tls("caddy", trusted_proxies=["cdn.example.com"]))["errors"]
+    assert any(e.startswith("kit.edge.trusted_proxies") for e in errors)
+
+
+def test_proxy_needs_trusted_proxies():
+    errors = build(one_site(), {"shop": compose()}, tls("proxy"))["errors"]
+    assert any(e.startswith("kit.edge.trusted_proxies: required") for e in errors)
+
+
+def test_proxy_runs_nginx_alone_on_port_80_without_caddy_backup():
+    server = kit.merge(tls("proxy", trusted_proxies=["203.0.113.0/24"]), {"edge": {"acme_email": ""}})
+    m = build(one_site(), {"shop": compose()}, server)
+    assert m["errors"] == []                        # no ACME contact needed
+    edge = m["compose"]["edge"]
+    assert set(edge["services"]) == {"nginx"} and "volumes" not in edge
+    assert edge["services"]["nginx"]["ports"] == ["0.0.0.0:80:8080"]
+    assert "edge_caddy_data" not in m["backup"]["volumes"]
+
+
+def test_certs_needs_entries_that_cover_every_site():
+    assert any(e.startswith("kit.edge.certs: required") for e in build(one_site(), {"shop": compose()}, tls("certs"))["errors"])
+    other = dict(CERT, hosts=["blog.example.com"])
+    errors = build(one_site(), {"shop": compose()}, tls("certs", certs=[other]))["errors"]
+    assert any("no kit.edge.certs entry covers all of shop.example.com" in e for e in errors)
+
+
+def test_certs_files_stay_inside_the_certificate_folder():
+    for bad in ("/etc/ssl/key.pem", "../../etc/shadow", ""):
+        errors = build(one_site(), {"shop": compose()}, tls("certs", certs=[dict(CERT, key=bad)]))["errors"]
+        assert any(e.startswith("kit.edge.certs[0]: key") for e in errors), bad
+
+
+def test_certs_wildcard_covers_one_level_and_wildcard_sites_need_the_same_wildcard():
+    wild = dict(CERT, hosts=["*.example.com"])
+    m = build(one_site(hosts=["shop.example.com", "www.example.com"]), {"shop": compose()}, tls("certs", certs=[wild]))
+    assert m["errors"] == [] and m["sites"][0]["cert"] == "_.example.com"
+    deep = build(one_site(hosts=["a.shop.example.com"]), {"shop": compose()}, tls("certs", certs=[wild]))
+    assert any("no kit.edge.certs entry covers" in e for e in deep["errors"])
+    site_wild = build(one_site(hosts=["*.example.com"]), {"shop": compose()}, tls("certs", certs=[dict(CERT)]))
+    assert any("no kit.edge.certs entry covers" in e for e in site_wild["errors"])
+
+
+def test_certs_mode_publishes_80_and_443_and_mounts_the_certificates_read_only():
+    m = build(one_site(), {"shop": compose()}, tls("certs", certs=[CERT]))
+    assert m["errors"] == [] and m["sites"][0]["cert"] == "shop.example.com"
+    nginx = m["compose"]["edge"]["services"]["nginx"]
+    assert set(m["compose"]["edge"]["services"]) == {"nginx"}
+    assert nginx["ports"] == ["0.0.0.0:80:8080", "0.0.0.0:443:8443"]
+    assert f"{ROOT}/config/edge/certs:/etc/nginx/certs:ro" in nginx["volumes"]
+    assert m["edge"]["certs"] == [dict(CERT, name="shop.example.com")]
+    assert "edge_caddy_data" not in m["backup"]["volumes"]
+
+
+def test_ipv6_is_refused_outside_caddy_mode():
+    for mode, extra in (("proxy", {"trusted_proxies": ["203.0.113.0/24"]}), ("certs", {"certs": [CERT]})):
+        errors = build(one_site(), {"shop": compose()}, tls(mode, ipv6=True, **extra))["errors"]
+        assert any(e.startswith("kit.edge.ipv6") for e in errors), mode
+    assert build(one_site(), {"shop": compose()}, tls("caddy", ipv6=True))["errors"] == []

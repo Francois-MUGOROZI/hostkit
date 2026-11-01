@@ -8,9 +8,10 @@ Docker servers described by a **server folder** that you keep in your own
 repository:
 
 - host setup roles (Docker, firewall, SSH, time zone, monthly security updates);
-- an edge of Caddy (TLS) and nginx (routing, headers, rate limits, one log per
-  app), rendered from settings and committed so a pull request shows the real
-  change;
+- an edge of nginx (routing, headers, rate limits, one log per app) behind
+  Caddy (TLS from Let's Encrypt), another proxy, or certificate files you
+  supply (`edge.tls`), rendered from settings and committed so a pull request
+  shows the real change;
 - app stacks declared in an `app.yml` and a plain `compose.yml`, with shared
   database, cache and object-storage engines created on demand;
 - encrypted off-box backups with restic, alerts by email, and security checks;
@@ -22,13 +23,13 @@ server beyond what the roles manage.
 ## Install
 
 ```bash
-uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.1.0
+uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.2.0
 # or run it once, without installing:
-uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.1.0 hostkit --version
+uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.2.0 hostkit --version
 ```
 
 To work on hostkit itself: `uv tool install --editable <checkout>`. That counts
-as a **dev build** (`0.1.0+dev.<sha>`): see [the version pin](#the-version-pin).
+as a **dev build** (`0.2.0+dev.<sha>`): see [the version pin](#the-version-pin).
 
 Prerequisites on your machine:
 
@@ -72,7 +73,7 @@ Terraform state and rebuild reports there, beside the server folder.
 A server folder names the hostkit it is operated with, in its `host_vars`:
 
 ```yaml
-hostkit_version: "0.1.0"
+hostkit_version: "0.2.0"
 ```
 
 | Operation | Another version runs it | A dev build runs it |
@@ -84,7 +85,7 @@ hostkit_version: "0.1.0"
 - `HOSTKIT_ALLOW_DEV=1` allows a dev build to change a server (with a warning).
 - Several different `hostkit_version` values in one folder are refused.
 - `hostkit --version` prints the build; each deploy records it in the server's
-  manifest (`0.1.0`, or `0.1.0+dev.<sha>[.dirty]` for a source build).
+  manifest (`0.2.0`, or `0.2.0+dev.<sha>[.dirty]` for a source build).
 
 ## Operations
 
@@ -122,7 +123,7 @@ with `kit-*` units, `/etc/kit.conf` and the `kit:` settings key.
 |---|---|
 | [docs/operations.md](docs/operations.md) | Day to day: making a change, looking at a server, logs, rolling back, and what to do about each email |
 | [docs/app-contract.md](docs/app-contract.md) | Adding or changing an app: domains, routes, CSP sources, databases, memory, writable folders; pausing or removing an app |
-| [docs/edge.md](docs/edge.md) | What Caddy and nginx do to a request: headers, limits, filters, logs, CSP, HSTS, status codes |
+| [docs/edge.md](docs/edge.md) | What terminates TLS (`edge.tls`), and what Caddy and nginx do to a request: headers, limits, filters, logs, CSP, HSTS, status codes |
 | [docs/services.md](docs/services.md) | The shared engines, and the MinIO image you must choose |
 | [docs/database-onboarding.md](docs/database-onboarding.md) | What the kit creates for an app, per engine; backups and restore of one database |
 | [docs/operators.md](docs/operators.md) | Who can operate the servers; adding or removing an operator; break-glass access |

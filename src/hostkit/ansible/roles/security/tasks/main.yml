@@ -79,7 +79,7 @@
     src: kit-security.timer.j2
     dest: "/etc/systemd/system/kit-security-{{ item.key }}.timer"
     mode: "0644"
-  loop: "{{ security_schedule | dict2items }}"
+  loop: "{{ security_timers | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   notify: Reload systemd
@@ -92,10 +92,32 @@
     name: "kit-security-{{ item.key }}.timer"
     enabled: "{{ security_checks }}"
     state: "{{ 'started' if security_checks else 'stopped' }}"
-  loop: "{{ security_schedule | dict2items }}"
+  loop: "{{ security_timers | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   when: not ansible_check_mode
+
+# The certificate check runs only in edge.tls certs mode: left over from an
+# earlier mode, it is stopped and removed.
+- name: Certificate check left from certs mode
+  ansible.builtin.stat:
+    path: /etc/systemd/system/kit-security-certs.timer
+  register: security_certs_timer
+  when: "'certs' not in security_timers"
+
+- name: Stop it
+  ansible.builtin.systemd_service:
+    name: kit-security-certs.timer
+    enabled: false
+    state: stopped
+  when: "'certs' not in security_timers and security_certs_timer.stat.exists and not ansible_check_mode"
+
+- name: Remove it
+  ansible.builtin.file:
+    path: /etc/systemd/system/kit-security-certs.timer
+    state: absent
+  when: "'certs' not in security_timers and security_certs_timer.stat.exists"
+  notify: Reload systemd
 
 # After the timers are on (their links are start-up files too), the first
 # run learns what is normal here (listening ports, SSH networks,

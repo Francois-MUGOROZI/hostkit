@@ -222,7 +222,7 @@ STUBS = {
           *"state list"*) [ -f "$STUB_DIR/has-machine" ] && echo digitalocean_droplet.server; exit 0 ;;
           *"output -raw ip"*) echo 203.0.113.9; exit 0 ;;
           *"state show"*) printf '    name                 = "%s"\n' "$(cat "$STUB_DIR/machine-name" 2>/dev/null || echo srv)"; exit 0 ;;
-          *-refresh-only*) exit 0 ;;
+          *-refresh-only*) [ -f "$STUB_DIR/deleted-elsewhere" ] && rm -f "$STUB_DIR/has-machine"; exit 0 ;;
           *" apply "*) echo applied >> "$STUB_LOG"; exit 1 ;;
         esac
         exit 0
@@ -253,8 +253,8 @@ def rebuild_env(tmp_path):
                STUB_LOG=str(log), STUB_DIR=str(stub), KIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
                HOSTKIT_HOME=str(HOME))
 
-    def run(*args, env_extra=None):
-        return subprocess.run(["bash", str(HOME / "ops" / "rebuild.sh"), "-i", str(folder), "--create",
+    def run(*args, env_extra=None, at=None):
+        return subprocess.run(["bash", str(HOME / "ops" / "rebuild.sh"), "-i", str(at or folder), "--create",
                                "digitalocean", "--fresh", *args], env={**env, **(env_extra or {})},
                               capture_output=True, text=True)
     return folder, run, log, stub
@@ -282,6 +282,7 @@ def test_an_existing_machine_is_refused(rebuild_env):
     (folder.parent / ".gitignore").write_text(".hostkit/\n")
     (folder / ".hostkit" / "terraform").mkdir(parents=True)
     (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")
     (stub / "has-machine").write_text("")
     r = run()
     assert r.returncode == 2 and "droplet srv already exists" in r.stderr and "203.0.113.9" in r.stderr
@@ -290,10 +291,12 @@ def test_an_existing_machine_is_refused(rebuild_env):
 
 
 def test_a_machine_deleted_elsewhere_is_forgotten(rebuild_env):
-    folder, run, log, _ = rebuild_env
+    folder, run, log, stub = rebuild_env
     (folder.parent / ".gitignore").write_text(".hostkit/\n")
     (folder / ".hostkit" / "terraform").mkdir(parents=True)
     (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    (stub / "deleted-elsewhere").write_text("")
     r = run()
     calls = log.read_text()
     assert "-refresh-only" in calls and "applied" in calls and "already exists" not in r.stderr
@@ -304,6 +307,7 @@ def test_replace_rebuilds_an_existing_machine_on_purpose(rebuild_env):
     (folder.parent / ".gitignore").write_text(".hostkit/\n")
     (folder / ".hostkit" / "terraform").mkdir(parents=True)
     (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")
     (stub / "has-machine").write_text("")
     run("--replace")
     assert "-replace=digitalocean_droplet.server" in log.read_text()
@@ -330,6 +334,7 @@ def test_render_writes_nothing_inside_a_read_only_install(tmp_path):
             r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *op],
                                cwd=work, env=env, capture_output=True, text=True)
             assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+            assert "DEPRECATION" not in r.stdout + r.stderr, "Ansible deprecation warning during " + op[0]
         assert snapshot(pkg) == before
     finally:
         for p in [pkg, *pkg.rglob("*")]:
@@ -458,3 +463,103 @@ def test_check_backup_access_runs_under_the_systems_bash(tmp_path):
     assert r.returncode == 0, r.stderr
     assert (tmp_path / "in").read_text() == "s3:x\nr\ni\nk\np\n"
     assert (tmp_path / "cmd").read_text().startswith("bash -c ")
+
+
+MODES = {
+    "proxy": "    tls: proxy\n    trusted_proxies: [203.0.113.0/24]\n",
+    "certs": "    tls: certs\n    certs:\n      - {hosts: [hello.example.com], cert: hello/fullchain.pem, key: hello/privkey.pem}\n",
+}
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="render and the edge test need Docker")
+@pytest.mark.parametrize("mode", sorted(MODES))
+def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    settings = folder / "host_vars" / "my-server.yml"
+    settings.write_text(settings.read_text().replace("  edge:\n    acme_email: ops@example.com\n",
+                                                     "  edge:\n    acme_email: ops@example.com\n" + MODES[mode]))
+    (folder / "edge-responses.txt").write_text("")
+    env = cli.child_env(__version__)
+
+    def run(*args, subnet):
+        return subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *args],
+                              env={**env, "KIT_EDGE_TEST_SUBNET": subnet}, capture_output=True, text=True)
+
+    r = run("render", str(folder), subnet="auto")
+    assert r.returncode == 0, r.stdout[-2000:]
+    assert not (folder / "rendered" / "config" / "edge" / "caddy").exists()
+    r = run("validate", str(folder), "edge", "--update", subnet="10.201.0.0/16")
+    assert "updated" in r.stdout, r.stdout[-2000:]
+    # Recorded on one subnet, checked on another: the answers do not depend on it.
+    r = run("validate", str(folder), subnet="10.202.0.0/16")
+    assert r.returncode == 0, r.stdout[-3000:]
+    answers = (folder / "edge-responses.txt").read_text()
+    assert "/caddy/ask" not in answers
+    if mode == "proxy":
+        assert "hello.example.com GET / untrusted -> 403" in answers
+        assert "hello.example.com POST / untrusted -> 403" in answers
+        assert "hello.example.com POST /.well-known/csp-report untrusted -> 403" in answers
+        assert "hello.example.com GET / plain-http-at-proxy -> 301" in answers
+        assert "x-real-ip='198.51.100.7'" in answers           # the visitor, from the trusted proxy
+    else:
+        assert "hello.example.com GET / http -> 301" in answers
+        assert "hello.example.com GET / https -> 200" in answers
+        assert "unknown.example GET / https -> error SSLError" in answers
+        assert "x-real-ip='<probe client>'" in answers         # forwarded headers from a visitor ignored
+        assert "x-real-ip='203.0.113.50'" not in answers
+
+
+def test_a_same_name_copy_never_acts_on_the_originals_machine(rebuild_env, tmp_path):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    run()                                                    # first create records the folder
+    assert (folder / ".hostkit" / "terraform" / "folder").read_text().strip() == str(folder.resolve())
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    copy_parent = folder.parent / "copy"
+    copy_parent.mkdir()
+    copy = copy_parent / folder.name                         # same basename: the name check passes
+    shutil.copytree(folder, copy)
+    log.write_text("")
+    for extra in ([], ["--replace"]):
+        r = run(*extra, at=copy)
+        assert r.returncode == 2 and f"belongs to {folder.resolve()}" in r.stderr and "delete" in r.stderr
+        assert "echo '" in r.stderr                          # how to re-own a moved folder
+    assert "apply" not in log.read_text()
+
+
+def test_state_from_before_the_folder_record_is_adopted(rebuild_env):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    r = run()
+    assert "belongs to" not in r.stderr
+    assert (folder / ".hostkit" / "terraform" / "folder").read_text().strip() == str(folder.resolve())
+
+
+def test_state_left_by_a_failed_create_is_not_refreshed(rebuild_env):
+    folder, run, log, _ = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")   # no machine in it
+    r = run()
+    calls = log.read_text()
+    assert "-refresh-only" not in calls and "applied" in calls and "already exists" not in r.stderr
+
+
+def test_state_from_before_the_folder_record_with_a_machine_must_be_adopted_explicitly(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (folder / ".hostkit" / "terraform").mkdir(parents=True)
+    (folder / ".hostkit" / "terraform" / "terraform.tfstate").write_text("{}")
+    (stub / "has-machine").write_text("")
+    for extra in ([], ["--replace"]):
+        r = run(*extra)
+        assert r.returncode == 2 and "records no server folder" in r.stderr and "echo '" in r.stderr
+    assert not (folder / ".hostkit" / "terraform" / "folder").exists()
+    assert "-replace=" not in log.read_text() and "applied" not in log.read_text()
+    (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")   # adopted
+    run("--replace")
+    assert "-replace=digitalocean_droplet.server" in log.read_text()

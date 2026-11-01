@@ -3,7 +3,9 @@
 Every request to an app passes two containers first: Caddy, which holds the
 certificates, and nginx, which routes. This page says what each does to a
 request, what the app receives, and what each status code means when
-something goes wrong.
+something goes wrong. Caddy is the default; another proxy in front, or
+certificate files you supply, can take its place
+([what terminates TLS](#what-terminates-tls)).
 
 Everything here is rendered from `defaults.yml`, the server's
 `kit:` settings and each `app.yml`. The result is committed in
@@ -11,7 +13,139 @@ Everything here is rendered from `defaults.yml`, the server's
 be read without the server. How to change an app's part is in
 [app-contract.md](app-contract.md).
 
+## What terminates TLS
+
+`kit.edge.tls` in the server's settings chooses what sits in front of nginx.
+nginx stays the router in every mode: sites, routes, headers, limits and logs
+do not change.
+
+| `edge.tls` | In front of nginx | Ports on the host | Certificates |
+|---|---|---|---|
+| `caddy` (default) | Caddy | Caddy: 80, 443 | Let's Encrypt, on first use (`edge.acme_email` required) |
+| `proxy` | another proxy: a CDN, a tunnel, a load balancer | nginx: 80 | the proxy's |
+| `certs` | nothing: nginx terminates TLS | nginx: 80, 443 | files you supply (`edge.certs`) |
+
+Changing the mode:
+
+1. `hostkit render <server-folder>`, review and commit `rendered/`;
+2. `hostkit deploy <server-folder>`: the new config and certificates are
+   tested first; then the edge is recreated at once, before any other stack,
+   so the old front (Caddy, or nginx's published ports) never runs with the
+   new mode's config. Expect a few seconds without the edge. Caddy's
+   container is removed; its volumes are kept, so going back to `caddy`
+   keeps its certificates;
+3. `hostkit host <server-folder> --tags security,backup`: the backup list
+   (Caddy's data volume only in `caddy` mode) and the certificate expiry
+   check (only in `certs` mode) follow the mode only after this.
+
+### `edge.trusted_proxies`
+
+The addresses (CIDR ranges) of the proxies in front of the server, trusted
+to say who the visitor is (`X-Forwarded-For`) and which scheme and port they
+used (`X-Forwarded-Proto`, `X-Forwarded-Port`). Nobody else is believed.
+
+```yaml
+kit:
+  edge:
+    trusted_proxies: [173.245.48.0/20, 2400:cb00::/32]   # e.g. a CDN's published ranges
+```
+
+- `caddy`: optional, for a CDN in front of Caddy. Caddy keeps the CDN's
+  `X-Forwarded-For` (its `trusted_proxies` option) and nginx trusts the same
+  ranges, so the logs and the rate limits see the visitor, not the CDN.
+- `proxy`: required. Only these addresses (and localhost) may connect at
+  all: nginx answers anyone else 403. Docker publishes port 80 past the
+  host's firewall, so nginx does this itself.
+- A proxy on the same host (a tunnel such as `cloudflared`): run it as a
+  container on the edge network at a fixed address, connecting to
+  `http://nginx:8080`, and trust that one address:
+
+  ```yaml
+  # the tunnel's own compose file
+  services:
+    tunnel:
+      networks:
+        edge: {ipv4_address: 172.23.0.250}
+  networks:
+    edge: {external: true, name: edge_network}
+  ```
+
+  ```yaml
+  kit:
+    edge: {tls: proxy, trusted_proxies: [172.23.0.250/32]}
+  ```
+
+  Avoid trusting a Docker gateway address instead (a proxy running on the
+  host, reaching nginx through the published port, arrives from one, e.g.
+  `172.20.0.1`): every process on the host and every container that
+  reaches the port through the gateway would be trusted too.
+- `certs`: optional, for a CDN in front that connects with your origin
+  certificate.
+
+### `proxy`
+
+```yaml
+kit:
+  edge:
+    tls: proxy
+    trusted_proxies: [203.0.113.0/24]
+```
+
+The proxy sends plain HTTP to port 80 with the visitor's address in
+`X-Forwarded-For`. nginx takes the last address the proxy added
+(`real_ip_recursive off`), so a visitor cannot pass one of their own. The
+scheme comes from the proxy's `X-Forwarded-Proto`: a request the visitor
+made over plain HTTP (`X-Forwarded-Proto: http`) gets a 301 to HTTPS. The
+certificate allowlist (`/caddy/ask`) is not rendered.
+
+### `certs`
+
+```yaml
+kit:
+  edge:
+    tls: certs
+    certs:
+      - {hosts: [example.com, "*.example.com"], cert: example.com/fullchain.pem, key: example.com/privkey.pem}
+      - {hosts: [shop.example.org], cert: shop/fullchain.pem, key: shop/privkey.pem}
+```
+
+- **The files** live on the server under `<root_dir>/infra/certs/`, named
+  relative to it. Symlinks are followed, so certbot's `live/<name>/` works.
+  hostkit does not obtain or renew certificates: use certificates you
+  bought, a CDN's origin certificates, or certificates from DNS-01 on
+  another machine.
+- **Every site** needs one entry whose `hosts` cover all of the site's
+  hosts. `*.example.com` covers one level (`shop.example.com`); a wildcard
+  site needs the same wildcard entry. The render refuses a site no entry
+  covers.
+- **The deploy** copies the files into the edge's own certificate folder,
+  `<root_dir>/config/edge/certs/` (as `<first host>.crt` and `.key`),
+  owned by root with nginx's group (1001): folder 0750, key 0640,
+  certificate 0644, so nginx reads them and cannot change them, and no other
+  account reads the key. A symlink inside that folder stops the deploy.
+  The folder is mounted read-only into nginx. First the new set goes into a separate
+  staging folder and nginx tests it with the new config, as nginx's user
+  (`nginx -t`: every file readable, every key matching its certificate). A
+  missing file, an unreadable one or a mismatched pair stops the deploy
+  before the live edge is touched. Then the new set replaces the live one
+  (the previous set is kept in `certs.previous`) and nginx reloads.
+- **Replacing a certificate:** put the new files in place and run
+  `hostkit deploy <server-folder>`.
+- **Expiry:** a daily check (`kit-security certs`) emails when a
+  certificate expires within 21 days (`security_cert_warn_days`).
+- Port 80 answers each site with a 301 to HTTPS; an unknown name on 443 gets
+  no certificate (the handshake is refused). HSTS is sent as in every mode.
+- `hostkit validate` tests nginx with self-signed stand-ins for the files:
+  the real ones exist only on the server.
+
+`edge.ipv6: true` works only with `caddy` for now: in `proxy` and `certs`
+modes nginx listens on IPv4, and the render refuses the combination.
+
 ## A request's path
+
+This is the default mode, `caddy`. In `proxy` mode the proxy takes Caddy's
+place and nginx publishes port 80; in `certs` mode nginx publishes 80 and
+443 itself.
 
 ```
 visitor ── Caddy :80/:443 ── nginx :8080 ─┬─ <service>:<port>    apps_network

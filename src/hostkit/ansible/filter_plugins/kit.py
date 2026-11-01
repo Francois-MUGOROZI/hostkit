@@ -15,6 +15,7 @@ Inputs
 Output: a dict; `errors` must be empty before anything is rendered or deployed.
 """
 import copy
+import ipaddress
 import re
 
 ENGINES = ("mssql", "mongo", "redis", "postgres", "minio")
@@ -27,6 +28,8 @@ HOSTNAME = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z
 PATH = re.compile(r"^/[A-Za-z0-9._~/-]*$")
 CSP_REPORT_PATH = "/.well-known/csp-report"
 SIZE = re.compile(r"^(\d+(?:\.\d+)?)\s*([bkmg])b?$", re.I)
+# What terminates TLS in front of nginx (edge.tls).
+TLS_MODES = ("caddy", "proxy", "certs")
 
 
 def merge(base, over):
@@ -447,7 +450,10 @@ class Model:
                          f"{key} (see docs/services.md for the options)")
             elif "@sha256:" not in image:
                 self.err(f"services.engines.{key}.image", "pin the image by digest (tag@sha256:…)")
-        if not self.s["edge"].get("acme_email"):
+        tls = self.s["edge"].get("tls", "caddy")
+        if tls not in TLS_MODES:
+            self.err("kit.edge.tls", f"{tls!r}: one of {', '.join(TLS_MODES)}")
+        if tls == "caddy" and not self.s["edge"].get("acme_email"):
             self.err("kit.edge.acme_email", "required")
 
         for app, names in sorted(self.relax.items()):
@@ -473,6 +479,7 @@ class Model:
             if a["project"] in projects:
                 self.err(f"{a['name']}/app.yml", f"project {a['project']} is also {projects[a['project']]}'s")
             projects[a["project"]] = a["name"]
+        edge_tls = self.edge_tls(apps)
         exact = sorted(h for h in seen if not WILDCARD.match(h))
         wild = sorted(self.server_name(h) for h in seen if WILDCARD.match(h))
         edge_proj = project_name(self.s["edge"]["project"])
@@ -492,6 +499,7 @@ class Model:
                 "caddy_data_volume": self.s["edge"]["caddy_data_volume"] or f"{edge_proj}_caddy_data",
                 "caddy_config_volume": self.s["edge"]["caddy_config_volume"] or f"{edge_proj}_caddy_config",
                 "networks": [self.net("edge"), self.net("apps")] + ([self.net("minio")] if "minio" in enabled else []),
+                **edge_tls,
             },
             "services": {"project": services_proj, "stack_dir": f"{self.root}/stacks/services", "engines": engines,
                          "env_dir": fill(self.s["services"]["env_dir"], self.root),
@@ -499,8 +507,10 @@ class Model:
             "networks": self.s["networks"],
             "backup": {
                 "engines": {k: engines[k]["service"] for k in ("mssql", "mongo", "postgres", "redis") if k in engines},
+                # Caddy's certificates and state only when Caddy runs.
                 "volumes": sorted(({engines["minio"]["volume"]} if "minio" in engines else set())
-                                  | {self.s["edge"]["caddy_data_volume"] or f"{edge_proj}_caddy_data"}
+                                  | ({self.s["edge"]["caddy_data_volume"] or f"{edge_proj}_caddy_data"}
+                                     if edge_tls["tls"] == "caddy" else set())
                                   | {v for a in apps.values() for v in a["volumes"] if v not in a["backup_exclude"]}),
             },
             "uptime": [u for s in (s for a in apps.values() for s in a["sites"]) for u in s["uptime"]],
@@ -510,11 +520,72 @@ class Model:
                                     "hosts": [h for s in a["sites"] for h in s["hosts"]],
                                     "services": sorted(a["overlay"]["services"]),
                                     "needs": sorted(a["needs"])} for a in apps.values()},
-            "compose": {"services": self.services_compose(engines), "edge": self.edge_compose(edge_proj)},
+            "compose": {"services": self.services_compose(engines), "edge": self.edge_compose(edge_proj, edge_tls)},
             "errors": self.errors,
             "warnings": self.warnings,
         }
 
+
+    # -- the edge's TLS ----------------------------------------------------------
+    def edge_tls(self, apps):
+        """edge.tls, edge.trusted_proxies and (certs mode) which certificate
+        each site uses; sets site["cert"]."""
+        e = self.s["edge"]
+        tls = e.get("tls", "caddy") if e.get("tls", "caddy") in TLS_MODES else "caddy"
+        proxies = []
+        for c in e.get("trusted_proxies") or []:
+            try:
+                proxies.append(str(ipaddress.ip_network(str(c), strict=False)))
+            except ValueError:
+                self.err("kit.edge.trusted_proxies", f"{c!r} is not an address or CIDR range")
+        if tls != "caddy" and e.get("ipv6"):
+            self.err("kit.edge.ipv6", f"not supported with tls: {tls} yet (nginx listens on IPv4 there)")
+        if tls == "proxy" and not (e.get("trusted_proxies") or []):
+            self.err("kit.edge.trusted_proxies", "required with tls: proxy (the addresses the proxy connects from)")
+        certs = []
+        if tls == "certs":
+            names = {}
+            for i, c in enumerate(e.get("certs") or []):
+                w = f"kit.edge.certs[{i}]"
+                hosts = [str(h) for h in c.get("hosts") or []]
+                if not hosts:
+                    self.err(w, "hosts: the names this certificate covers")
+                    continue
+                for h in hosts:
+                    if not (HOSTNAME.match(h) or WILDCARD.match(h)):
+                        self.err(w, f"{h!r} is not a hostname or *.domain")
+                for key in ("cert", "key"):
+                    f = str(c.get(key) or "")
+                    if not f or f.startswith("/") or ".." in f.split("/"):
+                        self.err(w, f"{key}: a file under <root_dir>/infra/certs/ (relative, no ..)")
+                name = re.sub(r"[^a-z0-9.-]", "_", hosts[0])
+                if name in names:
+                    self.err(w, f"its first host names the same files as kit.edge.certs[{names[name]}]")
+                names[name] = i
+                certs.append({"name": name, "hosts": hosts, "cert": str(c.get("cert") or ""),
+                              "key": str(c.get("key") or "")})
+            if not certs:
+                self.err("kit.edge.certs", "required with tls: certs (each site's certificate and key files)")
+            for a in apps.values():
+                for site in a["sites"]:
+                    covering = [c for c in certs if all(self.covers(c["hosts"], h) for h in site["hosts"])]
+                    if not covering:
+                        self.err(f"{a['name']}/app.yml", f"no kit.edge.certs entry covers all of {', '.join(site['hosts'])}"
+                                 " (one certificate per site)")
+                    else:
+                        site["cert"] = covering[0]["name"]
+        return {"tls": tls, "trusted_proxies": proxies, "certs": certs,
+                "certs_dir": f"{self.root}/config/edge/certs", "certs_source": f"{self.root}/infra/certs"}
+
+    @staticmethod
+    def covers(names, host):
+        """Whether a certificate for `names` is valid for `host`."""
+        if host in names:
+            return True
+        m = WILDCARD.match(host)
+        if m:
+            return False                  # a wildcard site needs the same wildcard
+        return "*." + host.split(".", 1)[1] in names
 
     # -- platform stacks -------------------------------------------------------
     def logging(self):
@@ -575,7 +646,7 @@ class Model:
         return {"name": project_name(self.s["services"]["project"]), "services": svcs,
                 "volumes": vols, "networks": {n: {"external": True, "name": n} for n in sorted(nets)}}
 
-    def edge_compose(self, proj):
+    def edge_compose(self, proj, tls):
         e, root, names = self.s["edge"], self.root, self.s["edge"].get("container_names") or {}
         hc = {"interval": e["healthcheck_interval"], "timeout": "5s", "retries": 3}
         ports = ["0.0.0.0:80:80", "0.0.0.0:443:443"] + (["[::]:80:80", "[::]:443:443"] if e.get("ipv6") else [])
@@ -598,19 +669,44 @@ class Model:
                  "networks": nets,
                  "healthcheck": {"test": ["CMD", "curl", "-fs", "http://localhost:8080/health"], **hc},
                  "logging": self.logging(), "labels": {"kit.role": "router"}}
-        for key, svc in (("caddy", caddy), ("nginx", nginx)):
+        if tls["tls"] != "caddy":
+            # nginx faces the visitors (or the proxy) itself: unprivileged, it
+            # listens on 8080/8443 and Docker publishes 80/443 to them.
+            published = [("80", "8080")] + ([("443", "8443")] if tls["tls"] == "certs" else [])
+            nginx["ports"] = [f"0.0.0.0:{h}:{c}" for h, c in published] + (
+                [f"[::]:{h}:{c}" for h, c in published] if e.get("ipv6") else [])
+            if tls["tls"] == "certs":
+                nginx["volumes"].append(f"{tls['certs_dir']}:/etc/nginx/certs:ro")
+        services = {"caddy": caddy, "nginx": nginx} if tls["tls"] == "caddy" else {"nginx": nginx}
+        for key, svc in services.items():
             if names.get(key):
                 svc["container_name"] = names[key]
             svc.update(self.resources(f"edge.{key}", None, (e.get("memory_min") or {}).get(key), e.get("priority") or {}))
         edge_vols = {"caddy_data": e["caddy_data_volume"] or f"{proj}_caddy_data",
                      "caddy_config": e["caddy_config_volume"] or f"{proj}_caddy_config"}
-        return {"name": proj, "services": {"caddy": caddy, "nginx": nginx},
-                "volumes": {k: {"external": True, "name": v} for k, v in edge_vols.items()},
-                "networks": {n: {"external": True, "name": n} for n in nets}}
+        out = {"name": proj, "services": services}
+        if tls["tls"] == "caddy":
+            out["volumes"] = {k: {"external": True, "name": v} for k, v in edge_vols.items()}
+        out["networks"] = {n: {"external": True, "name": n} for n in nets}
+        return out
+
+
+def plain(value):
+    """The same data in builtin types. Ansible passes tagged values (str and
+    dict subclasses carrying their origin); deep-copying those drags in
+    Ansible's plugin loaders, which ansible-core 2.21 warns about."""
+    if isinstance(value, dict):
+        return {plain(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    for t in (bool, int, float, str):
+        if isinstance(value, t):
+            return t(value)
+    return value
 
 
 def kit_model(platform, server, apps, composes, root_dir):
-    return Model(platform, server, apps, composes, root_dir).build()
+    return Model(plain(platform), plain(server), plain(apps), plain(composes), str(root_dir)).build()
 
 
 def kit_merge(base, over):

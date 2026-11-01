@@ -61,6 +61,19 @@
     enabled: true
     state: started
 
+# The edge's nginx runs as 101:1001 on a read-only root and writes these two
+# host folders (bind mounts). Created here, before anything can start the
+# edge (a rebuild's restore starts it before the first deploy), so Docker
+# never creates them root-owned. The deploy sets the same.
+- name: Folders the edge writes to
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "1001"
+    mode: "2775"
+  loop: [/var/cache/nginx, /var/log/nginx]
+
 - name: Registry login helper
   ansible.builtin.copy:
     src: kit-registry-login.py

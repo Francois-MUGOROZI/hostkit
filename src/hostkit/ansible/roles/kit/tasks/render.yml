@@ -12,8 +12,9 @@
     state: directory
     mode: "0755"
   loop: >-
-    {{ ['config/edge/nginx/conf.d', 'config/edge/nginx/sites', 'config/edge/nginx/includes/filters', 'config/edge/caddy',
-        'config/services', 'logrotate', 'stacks/services', 'stacks/edge']
+    {{ ['config/edge/nginx/conf.d', 'config/edge/nginx/sites', 'config/edge/nginx/includes/filters']
+       + (['config/edge/caddy'] if kit_model.edge.tls == 'caddy' else [])
+       + ['config/services', 'logrotate', 'stacks/services', 'stacks/edge']
        + (kit_model.apps | map('regex_replace', '^', 'stacks/') | list) }}
   delegate_to: localhost
 
@@ -37,14 +38,30 @@
   loop:
     - {src: nginx/nginx.conf.j2, dest: config/edge/nginx/nginx.conf}
     - {src: nginx/conf.d/default.conf.j2, dest: config/edge/nginx/conf.d/default.conf}
-    - {src: nginx/conf.d/allow.conf.j2, dest: config/edge/nginx/conf.d/allow.conf}
+    - {src: nginx/conf.d/allow.conf.j2, dest: config/edge/nginx/conf.d/allow.conf, caddy: true}
     - {src: nginx/proxy.conf.j2, dest: config/edge/nginx/includes/proxy.conf}
-    - {src: caddy/Caddyfile.j2, dest: config/edge/caddy/Caddyfile}
+    - {src: caddy/Caddyfile.j2, dest: config/edge/caddy/Caddyfile, caddy: true}
     - {src: logrotate.j2, dest: logrotate/kit-nginx}
     - {src: stacks/networks.txt.j2, dest: stacks/networks.txt}
     - {src: stacks/ORDER.j2, dest: stacks/ORDER}
     - {src: model.yml.j2, dest: model.yml}
     - {src: README.md.j2, dest: README.md}
+  # Caddy's files only when Caddy terminates TLS (edge.tls).
+  when: not item.caddy | default(false) or kit_model.edge.tls == 'caddy'
+  delegate_to: localhost
+
+- name: Certificate files the deploy copies into the edge (edge.tls certs)
+  ansible.builtin.copy:
+    content: >-
+      {{ {'source': kit_model.edge.certs_source,
+          'files': dict(kit_model.edge.certs | map(attribute='name') | map('regex_replace', '$', '.crt')
+                        | zip(kit_model.edge.certs | map(attribute='cert')))
+                   | combine(dict(kit_model.edge.certs | map(attribute='name') | map('regex_replace', '$', '.key')
+                                  | zip(kit_model.edge.certs | map(attribute='key'))))}
+         | to_nice_json(indent=2) }}
+    dest: "{{ kit_out }}/stacks/edge/certs.json"
+    mode: "0644"
+  when: kit_model.edge.tls == 'certs'
   delegate_to: localhost
 
 - name: Request-rate tiers

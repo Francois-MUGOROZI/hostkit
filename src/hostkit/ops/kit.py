@@ -667,15 +667,160 @@ def edge_containers():
     return cs
 
 
-def cmd_nginx(a):
-    staged, live = os.path.abspath(a.staged), os.path.join(ROOT, "config", "edge", "nginx")
-    cfg = json.loads(compose("edge", "config", "--format", "json", "--no-env-resolution").stdout)
-    image = cfg["services"]["nginx"]["image"]
-    # Throwaway container: the config must parse before the live one sees it.
-    run(["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "101:1001",
-         "--tmpfs", "/tmp", "--tmpfs", "/var/cache/nginx:uid=101,gid=1001",
-         "--tmpfs", "/var/log/nginx:uid=101,gid=1001", "-v", f"{staged}:/etc/nginx/kit:ro",
-         image, "nginx", "-t", "-q", "-c", "/etc/nginx/kit/nginx.conf"])
+# edge.tls certs: the certificate files nginx serves, copied by each deploy
+# from <root>/infra/certs/ into their own folder (outside config/edge/nginx,
+# which a deploy replaces). Owned by root, readable by nginx through its group
+# (1001); nothing in them is writable by nginx's user.
+CERTS_LIVE = os.path.join(ROOT, "config", "edge", "certs")
+NGINX_UID, NGINX_GID = 101, 1001
+CERTS_UID = 0
+
+
+def certs_plan(bundle):
+    """{file in the certificate folder: its source} from a bundle's
+    stacks/edge/certs.json, or None outside certs mode."""
+    path = os.path.join(bundle, "stacks", "edge", "certs.json")
+    if not os.path.exists(path):
+        return None
+    spec = json.load(open(path))
+    return {name: os.path.join(spec["source"], rel) for name, rel in sorted(spec["files"].items())}
+
+
+def missing_certs(plan):
+    return [f"{src} (for {name})" for name, src in plan.items() if not os.path.isfile(src)]
+
+
+def certs_changed(plan):
+    """Certificate files whose source differs from the live copy."""
+    return [name for name, src in plan.items() if not same(src, os.path.join(CERTS_LIVE, name))]
+
+
+def refuse_links(folder):
+    """A certificate folder must hold plain files only: a symlink there would
+    make root write or serve whatever it points at."""
+    if os.path.islink(folder):
+        sys.exit(f"kit: nothing installed: {folder} is a symlink; remove it")
+    if os.path.isdir(folder):
+        links = [e.path for e in os.scandir(folder) if e.is_symlink()]
+        if links:
+            sys.exit(f"kit: nothing installed: symlinks in {folder}: {', '.join(links)}; remove them")
+
+
+def place_file(src, dst, mode):
+    """Copies src (the operator's file; symlinks followed there) to dst
+    atomically, root:1001. The temporary file is always created anew
+    (O_EXCL|O_NOFOLLOW) and owned and moded through its descriptor, so no
+    link planted in the folder is ever followed."""
+    tmp = dst + ".kit-new"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    data = open(src, "rb").read()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fchown(fd, CERTS_UID, NGINX_GID)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+    os.replace(tmp, dst)
+
+
+def cert_mode(name):
+    return 0o640 if name.endswith(".key") else 0o644
+
+
+def certs_folder(path):
+    """Creates (or takes back) a certificate folder: root:1001, 0750."""
+    if not os.path.isdir(path):
+        os.makedirs(path, mode=0o750)
+    os.chown(path, CERTS_UID, NGINX_GID, follow_symlinks=False)
+    os.chmod(path, 0o750)
+
+
+def stage_certs(plan):
+    """A fresh folder beside the live one holding the new certificate set,
+    owned and moded as nginx will read it."""
+    staged = CERTS_LIVE + ".staged"
+    shutil.rmtree(staged, ignore_errors=True)
+    certs_folder(staged)
+    for name, src in plan.items():
+        place_file(src, os.path.join(staged, name), cert_mode(name))
+    return staged
+
+
+def fill_certs(source):
+    """The live folder's files replaced by source's (the folder itself is
+    bind-mounted: it stays), stale ones removed."""
+    certs_folder(CERTS_LIVE)
+    names = set(os.listdir(source))
+    for name in names:
+        place_file(os.path.join(source, name), os.path.join(CERTS_LIVE, name), cert_mode(name))
+    for name in set(os.listdir(CERTS_LIVE)) - names:
+        os.remove(os.path.join(CERTS_LIVE, name))
+
+
+def swap_certs(staged):
+    """The staged set into the live folder, the previous set kept in
+    certs.previous."""
+    previous = CERTS_LIVE + ".previous"
+    refuse_links(CERTS_LIVE)
+    if os.path.isdir(CERTS_LIVE):
+        shutil.rmtree(previous, ignore_errors=True)
+        shutil.copytree(CERTS_LIVE, previous, symlinks=True)
+        certs_folder(previous)
+    fill_certs(staged)
+    shutil.rmtree(staged, ignore_errors=True)
+
+
+def restore_certs():
+    previous = CERTS_LIVE + ".previous"
+    if os.path.isdir(previous):
+        refuse_links(previous)
+        fill_certs(previous)
+
+
+def edge_mode(compose_text):
+    """The edge.tls mode a rendered edge compose file was made for."""
+    if "kit.role: tls-edge" in compose_text:
+        return "caddy"
+    return "certs" if ":8443" in compose_text else "proxy"
+
+
+def nginx_image(stack_dir):
+    """The nginx image an edge compose file (the live one, or a bundle's) runs."""
+    cfg = json.loads(run(["docker", "compose", "-f", os.path.join(stack_dir, "compose.yml"), "config",
+                          "--format", "json", "--no-env-resolution"], cwd=stack_dir).stdout)
+    return cfg["services"]["nginx"]["image"]
+
+
+def nginx_test(staged, plan, image):
+    """The new config (and certificate set) in a throwaway container, as
+    nginx's user: it must parse, and every certificate be readable and match
+    its key, before anything is installed. Returns the staged certificates."""
+    refuse_links(CERTS_LIVE)
+    staged_certs = stage_certs(plan) if plan else None
+    mounts = ["-v", f"{staged}:/etc/nginx/kit:ro"] + (["-v", f"{staged_certs}:/etc/nginx/certs:ro"] if plan else [])
+    t = run(["docker", "run", "--rm", "--network", "none", "--read-only", "--user", f"{NGINX_UID}:{NGINX_GID}",
+             "--tmpfs", "/tmp", "--tmpfs", "/var/cache/nginx:uid=101,gid=1001",
+             "--tmpfs", "/var/log/nginx:uid=101,gid=1001", *mounts,
+             image, "nginx", "-t", "-q", "-c", "/etc/nginx/kit/nginx.conf"], check=False)
+    if t.returncode != 0:
+        if staged_certs:
+            shutil.rmtree(staged_certs, ignore_errors=True)
+        sys.exit(f"kit: nothing installed, the live edge is untouched: the new nginx config"
+                 f"{' or certificates' if plan else ''} failed nginx -t:\n{(t.stderr or t.stdout).strip()}")
+    return staged_certs
+
+
+def nginx_apply(staged, plan, staged_certs, reload=True):
+    """Installs a tested config (and certificate set) and reloads the running
+    nginx; reload=False when the edge is about to be recreated (edge.tls
+    changes: the running nginx belongs to the old mode)."""
+    live = os.path.join(ROOT, "config", "edge", "nginx")
     backup = live + ".previous"
     if os.path.isdir(live):
         shutil.rmtree(backup, ignore_errors=True)
@@ -695,21 +840,55 @@ def cmd_nginx(a):
             rel = os.path.normpath(os.path.relpath(os.path.join(d, f), live))
             if rel not in staged_files:
                 os.remove(os.path.join(d, f))
+    if staged_certs:
+        swap_certs(staged_certs)
+    if not reload:
+        log("edge.tls changes: installed, not loaded into the running edge (it is recreated next)")
+        return
     nginx = edge_containers().get("nginx")
     if not nginx or nginx["State"]["Status"] != "running":
         log("nginx not running: installed, takes effect when it starts")
         return
-    if not any(m.get("Destination") == "/etc/nginx/kit" for m in nginx.get("Mounts", [])):
+    mounted = {m.get("Destination") for m in nginx.get("Mounts", [])}
+    if "/etc/nginx/kit" not in mounted:
         log("the running nginx predates the kit layout: installed, takes effect when the edge is recreated")
+        return
+    if plan and "/etc/nginx/certs" not in mounted:
+        log("the running nginx has no certificate folder yet: installed, takes effect when the edge is recreated")
         return
     name = nginx["Name"].lstrip("/")
     t = run(["docker", "exec", name, "nginx", "-t", "-q", "-c", "/etc/nginx/kit/nginx.conf"], check=False)
     if t.returncode != 0:
         shutil.rmtree(live)
         shutil.copytree(backup, live, symlinks=True)
+        if plan:
+            restore_certs()
         sys.exit(f"kit: the live nginx refused the new config; previous config put back:\n{t.stderr.strip()}")
     run(["docker", "exec", name, "nginx", "-s", "reload", "-c", "/etc/nginx/kit/nginx.conf"])
     log("nginx reloaded")
+
+
+def recreate_edge(old, new):
+    """edge.tls changed: the edge is recreated at once, before any other stack
+    starts, so the old front (Caddy, or nginx's published ports) never runs
+    with the new mode's config."""
+    if not edge_containers():
+        log(f"edge.tls {old} -> {new}: the edge is not running; it starts with the deploy")
+        return
+    log(f"edge.tls {old} -> {new}: recreating the edge now")
+    cmd_volumes(None)
+    r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
+    if r.returncode != 0:
+        sys.exit(f"kit: edge: compose up failed after the edge.tls change:\n{r.stderr.strip()}")
+    if not wait_healthy("edge", 240):
+        sys.exit("kit: the edge is not healthy after the edge.tls change: see `kit status`")
+
+
+def cmd_nginx(a):
+    staged = os.path.abspath(a.staged)
+    plan = getattr(a, "certs", None)
+    image = getattr(a, "image", None) or nginx_image(os.path.join(STACKS, "edge"))
+    nginx_apply(staged, plan, nginx_test(staged, plan, image))
 
 
 def cmd_caddy_reload(_):
@@ -997,6 +1176,31 @@ def cmd_install(a):
     if blocked and not a.dry_run:
         sys.exit("kit: nothing installed: " + ", ".join(f"{act} {s}" for act, s in blocked)
                  + " would delete data; deploy again with -e kit_confirm_remove=<app>[,<app>]")
+    certs = certs_plan(src)
+    if certs:
+        missing = missing_certs(certs)
+        if missing:
+            sys.exit("kit: nothing installed: certificate files missing (edge.certs): " + ", ".join(missing))
+    staged = os.path.join(src, "config", "edge", "nginx")
+    live = os.path.join(ROOT, "config", "edge", "nginx")
+    nginx_changed, new_certs = False, []
+    if os.path.isdir(staged):
+        before = {os.path.relpath(os.path.join(d, f), live): sha(os.path.join(d, f))
+                  for d, _, fs in os.walk(live) for f in fs} if os.path.isdir(live) else {}
+        after = {os.path.relpath(os.path.join(d, f), staged): sha(os.path.join(d, f))
+                 for d, _, fs in os.walk(staged) for f in fs}
+        nginx_changed = before != after
+        new_certs = certs_changed(certs) if certs else []
+    old_compose = os.path.join(STACKS, "edge", "compose.yml")
+    new_compose = os.path.join(src, "stacks", "edge", "compose.yml")
+    old_mode = edge_mode(open(old_compose).read()) if os.path.exists(old_compose) else None
+    new_mode = edge_mode(open(new_compose).read()) if os.path.exists(new_compose) else None
+    switching = bool(old_mode and new_mode and old_mode != new_mode)
+    # The new nginx config and certificates are tested before anything at
+    # all is installed (with the new bundle's nginx image).
+    staged_certs = None
+    if (nginx_changed or new_certs) and not a.dry_run:
+        staged_certs = nginx_test(staged, certs, nginx_image(os.path.dirname(new_compose)))
     changed = []
     for d, _, fs in os.walk(src):
         rel = os.path.relpath(d, src)
@@ -1020,21 +1224,24 @@ def cmd_install(a):
             os.replace(tmp, dst)
     for c in changed:
         print(f"{'would change' if a.dry_run else 'changed'}: {c}")
-    staged = os.path.join(src, "config", "edge", "nginx")
-    live = os.path.join(ROOT, "config", "edge", "nginx")
-    if os.path.isdir(staged):
-        before = {os.path.relpath(os.path.join(d, f), live): sha(os.path.join(d, f))
-                  for d, _, fs in os.walk(live) for f in fs} if os.path.isdir(live) else {}
-        after = {os.path.relpath(os.path.join(d, f), staged): sha(os.path.join(d, f))
-                 for d, _, fs in os.walk(staged) for f in fs}
-        if before != after:
-            if a.dry_run:
-                for f in sorted(set(before) | set(after)):
-                    if before.get(f) != after.get(f):
-                        print(f"would change: {live}/{f}")
-            else:
-                cmd_nginx(argparse.Namespace(staged=staged))
-                print(f"changed: {live}/")
+    if nginx_changed or new_certs:
+        if a.dry_run:
+            for f in sorted(set(before) | set(after)):
+                if before.get(f) != after.get(f):
+                    print(f"would change: {live}/{f}")
+            for f in new_certs:
+                print(f"would change: {CERTS_LIVE}/{f}")
+        else:
+            nginx_apply(staged, certs, staged_certs, reload=not switching)
+            print(f"changed: {live}/")
+            for f in new_certs:
+                print(f"changed: {CERTS_LIVE}/{f}")
+    if switching:
+        if a.dry_run:
+            print(f"would recreate the edge: edge.tls {old_mode} -> {new_mode}")
+        else:
+            recreate_edge(old_mode, new_mode)
+            print(f"changed: edge.tls {old_mode} -> {new_mode} (edge recreated)")
 
 
 # -- folders --------------------------------------------------------------------

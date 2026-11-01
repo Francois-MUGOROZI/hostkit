@@ -52,15 +52,33 @@ check_render() {
   return "$rc"
 }
 
+# Self-signed stand-ins for the certificate files a certs-mode config names
+# (edge.tls: certs; the real ones exist only on the server). Prints a folder
+# for /etc/nginx/certs, empty for the other modes.
+stand_in_certs() {
+  local inv="$1" dir name
+  dir="$(mktemp -d)"
+  for name in $(grep -rhoE 'ssl_certificate /etc/nginx/certs/[^;]+[.]crt;' "$inv/rendered/config/edge/nginx" \
+                | sed -E 's#.*/certs/(.+)[.]crt;#\1#' | sort -u); do
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$name" \
+      -keyout "$dir/$name.key" -out "$dir/$name.crt" >/dev/null 2>&1 || { echo "openssl failed for $name" >&2; return 1; }
+  done
+  chmod 755 "$dir"
+  find "$dir" -type f -exec chmod 644 {} +
+  echo "$dir"
+}
+
 check_nginx() {
   # The rendered edge config, mounted the way the edge stack mounts it.
-  local inv rc=0
+  local inv rc=0 certs
   for inv in $(kit_inventories); do
+    certs="$(stand_in_certs "$inv")" || { rc=1; continue; }
     docker run --rm --network none --read-only --user 101:1001 \
       --tmpfs /tmp --tmpfs /var/cache/nginx:uid=101,gid=1001 --tmpfs /var/log/nginx:uid=101,gid=1001 \
-      -v "$inv/rendered/config/edge/nginx:/etc/nginx/kit:ro" \
+      -v "$inv/rendered/config/edge/nginx:/etc/nginx/kit:ro" -v "$certs:/etc/nginx/certs:ro" \
       "$(edge_image "$inv")" nginx -t -q -c /etc/nginx/kit/nginx.conf \
       && echo "ok   $inv" || rc=1
+    rm -rf "$certs"
   done
   return "$rc"
 }
@@ -134,9 +152,10 @@ check_compose() {
 check_edge() {
   # What nginx answers per host and path (ci/edge-test/) must match
   # the committed edge-responses.txt: a change to it shows in the pull request.
-  local inv out rc=0 args
+  local inv out rc=0 args certs
   for inv in $(kit_inventories); do
     [ -f "$inv/edge-responses.txt" ] || continue
+    certs="$(stand_in_certs "$inv")" || { rc=1; continue; }
     # Per-folder probe options (e.g. --real apps/<app>/compose.yml:<service>
     # for a service an app serves itself, --extra-host for names that must be
     # refused), one per line. Paths are relative to the server folder.
@@ -148,6 +167,8 @@ check_edge() {
         read -ra parts <<<"$line"; args+=("${parts[@]}")
       done <"$inv/edge-test.args"
     fi
+    # certs mode: the stand-ins answer the TLS probes.
+    if compgen -G "$certs/*.crt" >/dev/null; then args+=(--certs "$certs"); fi
     out="$(mktemp)"
     # The test network takes a free subnet when the edge's own is taken locally
     # (KIT_EDGE_TEST_SUBNET forces one).
@@ -163,6 +184,7 @@ check_edge() {
       echo "BAD  $inv: answers differ from edge-responses.txt (if intended: hostkit validate <folder> edge --update)"; rc=1
     fi
     rm -f "$out"
+    rm -rf "$certs"
   done
   return "$rc"
 }

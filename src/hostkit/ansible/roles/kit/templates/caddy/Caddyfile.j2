@@ -11,6 +11,13 @@
 	}
 
 	acme_ca {{ kit_model.settings.edge.acme_ca }}
+{% if kit_model.edge.trusted_proxies %}
+
+	# A CDN or proxy in front: its X-Forwarded-For is kept, so nginx sees the visitor.
+	servers {
+		trusted_proxies static {{ kit_model.edge.trusted_proxies | join(' ') }}
+	}
+{% endif %}
 }
 
 # Every HTTPS request: certificate on first use, then on to nginx.
