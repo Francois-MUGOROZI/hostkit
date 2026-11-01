@@ -54,7 +54,7 @@ adopted into that file.
 - Security updates install once a month, in a fixed window, with a reboot
   only when one is needed and an email report. Ubuntu's daily automatic
   upgrades are off, because a change every day or week is too disruptive;
-  `kit-update now` handles urgent fixes.
+  `hostkit-update now` handles urgent fixes.
 - Root logs in with keys only, everywhere.
 
 ## Options considered
@@ -71,7 +71,7 @@ adopted into that file.
 - Losing the restic password means losing the backups: it must be in the
   password manager, and checked.
 - An OS flaw published just after a window can stay open up to a month,
-  unless `kit-update now` is run.
+  unless `hostkit-update now` is run.
 - The rebuild needs DNS changed by each domain's owner, and the command
   lists them. One place for DNS, or a movable IP, is a possible later step.
 - The provider adapters are the only way to create a server; the machine's

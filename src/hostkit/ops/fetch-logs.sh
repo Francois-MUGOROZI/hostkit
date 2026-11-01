@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Downloads a server's logs for a range of days from its backup repository
-# (the hourly kit-logs snapshots, ops/logs.sh), to read with zgrep
+# (the hourly hostkit-logs snapshots, ops/logs.sh), to read with zgrep
 # or any tool, also when the server itself is gone. Runs on the operator's
 # machine with Docker (restic runs in its official image). The access comes
 # from the secrets file ($HOSTKIT_SECRETS, default
@@ -40,7 +40,7 @@ HOST="${ARGS[0]:?usage: $0 <backup host> <from YYYY-MM-DD> [<to YYYY-MM-DD>] [--
 FROM="${ARGS[1]:?usage: $0 <backup host> <from YYYY-MM-DD> [<to YYYY-MM-DD>] [--out <dir>]}"
 TO="${ARGS[2]:-$FROM}"
 OUT="${OUT:-${XDG_STATE_HOME:-$HOME/.local/state}/hostkit/logs/$HOST}"
-CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/kit-fetch-logs/$HOST"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/hostkit-fetch-logs/$HOST"
 mkdir -p "$OUT" "$CACHE"
 chmod 700 "$OUT"
 
@@ -59,7 +59,7 @@ restic() {
 }
 
 # "<snapshot> <day>" per day: the first snapshot made after the day ended.
-plan="$(restic snapshots --host "$HOST" --tag kit-logs --json | python3 -c '
+plan="$(restic snapshots --host "$HOST" --tag hostkit-logs --json | python3 -c '
 import datetime as dt, json, re, sys
 frm, to = (dt.date.fromisoformat(d) for d in sys.argv[1:3])
 def when(t):  # restic: 2026-10-27T22:05:12.123456789+01:00
@@ -68,7 +68,7 @@ def when(t):  # restic: 2026-10-27T22:05:12.123456789+01:00
     return dt.datetime.fromisoformat(m.group(1) + off).astimezone(dt.timezone.utc)
 snaps = sorted(json.load(sys.stdin), key=lambda s: when(s["time"]))
 if not snaps:
-    sys.exit("no kit-logs snapshots for this host")
+    sys.exit("no hostkit-logs snapshots for this host")
 day = frm
 while day <= to:
     end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 30), dt.timezone.utc)
@@ -81,7 +81,7 @@ for snap in $(awk '{print $1}' <<<"$plan" | sort -u); do
   inc=() days=()
   while read -r s day _; do
     [ "$s" = "$snap" ] || continue
-    inc+=(--include "/var/log/kit/journal/$day" --include "/var/log/kit/security/$day")
+    inc+=(--include "/var/log/hostkit/journal/$day" --include "/var/log/hostkit/security/$day")
     days+=("$day")
     echo "  $day from snapshot $snap"
   done <<<"$plan"
@@ -106,7 +106,7 @@ done
 # restic writes the server's paths; give them the short layout above.
 mkdir -p "$OUT/journal" "$OUT/security" "$OUT/nginx"
 for k in journal security; do
-  [ -d "$OUT/.restore/var/log/kit/$k" ] && cp -R "$OUT/.restore/var/log/kit/$k/." "$OUT/$k/"
+  [ -d "$OUT/.restore/var/log/hostkit/$k" ] && cp -R "$OUT/.restore/var/log/hostkit/$k/." "$OUT/$k/"
 done
 [ -d "$OUT/.restore/var/log/nginx" ] && cp -R "$OUT/.restore/var/log/nginx/." "$OUT/nginx/"
 rm -rf "$OUT/.restore"

@@ -76,15 +76,15 @@
 
 - name: Registry login helper
   ansible.builtin.copy:
-    src: kit-registry-login.py
-    dest: /usr/local/sbin/kit-registry-login
+    src: hostkit-registry-login.py
+    dest: /usr/local/sbin/hostkit-registry-login
     owner: root
     group: root
     mode: "0755"
 
 - name: Log in to the image registries (read-only tokens from {{ docker_registry_dir }})
   ansible.builtin.command:
-    argv: "{{ ['kit-registry-login', '--dir', docker_registry_dir] + (['--adopt'] if docker_registry_adopt else []) + docker_registries }}"
+    argv: "{{ ['hostkit-registry-login', '--dir', docker_registry_dir] + (['--adopt'] if docker_registry_adopt else []) + docker_registries }}"
   register: docker_registry_login
   changed_when: "'logged in' in docker_registry_login.stdout or 'adopted' in docker_registry_login.stdout"
   failed_when: false

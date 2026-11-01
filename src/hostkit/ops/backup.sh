@@ -19,19 +19,19 @@
 # repository named in RESTIC_ENV_FILE. Switching storage provider means
 # editing that file only.
 #
-# Config: /etc/kit-backup/backup.conf (rendered by the Ansible `backup` role).
+# Config: /etc/hostkit-backup/backup.conf (rendered by the Ansible `backup` role).
 #
-# Usage: kit-backup             # dump + upload + retention
-#        kit-backup --dump-only # dumps into STAGING_DIR only (testing, drills)
-#        kit-backup --final <app> <path>...
-#                               # before `kit lifecycle` deletes an app's data:
-#                               # every dump plus those paths, tagged kit-final
+# Usage: hostkit-backup             # dump + upload + retention
+#        hostkit-backup --dump-only # dumps into STAGING_DIR only (testing, drills)
+#        hostkit-backup --final <app> <path>...
+#                               # before `hostkit lifecycle` deletes an app's data:
+#                               # every dump plus those paths, tagged hostkit-final
 #                               # and app:<app>, kept FINAL_KEEP_DAYS whatever
 #                               # the nightly retention
 
 set -Eeuo pipefail
 
-CONF="${KIT_BACKUP_CONF:-/etc/kit-backup/backup.conf}"
+CONF="${HOSTKIT_BACKUP_CONF:-/etc/hostkit-backup/backup.conf}"
 # shellcheck source=/dev/null
 . "$CONF"
 
@@ -51,11 +51,11 @@ CHECK_READ_PARTS="${CHECK_READ_PARTS:-12}"
 FINAL_KEEP_DAYS="${FINAL_KEEP_DAYS:-180}"
 FINAL_APP=""
 if [ "${1:-}" = "--final" ]; then
-  FINAL_APP="${2:?usage: kit-backup --final <app> <path>...}"
+  FINAL_APP="${2:?usage: hostkit-backup --final <app> <path>...}"
   shift 2
 fi
 
-log() { echo "kit-backup: $*"; }
+log() { echo "hostkit-backup: $*"; }
 
 on_error() {
   log "FAILED at line $1"
@@ -64,7 +64,7 @@ on_error() {
 }
 trap 'on_error $LINENO' ERR
 
-exec 9>/run/kit-backup.lock
+exec 9>/run/hostkit-backup.lock
 flock -n 9 || { log "another backup is already running"; exit 1; }
 
 service_container() {
@@ -94,10 +94,10 @@ dump_mssql() {
   for db in $dbs; do
     excluded "$db" && continue
     log "mssql: $db"
-    echo "BACKUP DATABASE [$db] TO DISK = N'/var/opt/mssql/backup/kit_$db.bak' WITH INIT, COPY_ONLY;" \
+    echo "BACKUP DATABASE [$db] TO DISK = N'/var/opt/mssql/backup/hostkit_$db.bak' WITH INIT, COPY_ONLY;" \
       | docker exec -i "$c" sh -c "$sqlcmd" >/dev/null
-    docker cp "$c:/var/opt/mssql/backup/kit_$db.bak" "$STAGING_DIR/mssql/$db.bak"
-    docker exec "$c" rm -f "/var/opt/mssql/backup/kit_$db.bak"
+    docker cp "$c:/var/opt/mssql/backup/hostkit_$db.bak" "$STAGING_DIR/mssql/$db.bak"
+    docker exec "$c" rm -f "/var/opt/mssql/backup/hostkit_$db.bak"
   done
 
   # Logins live in master, not in the database backups. Re-created with the
@@ -131,7 +131,7 @@ dump_mongo() {
   # short-lived config file inside the container, not on the command line.
   log "mongo: all databases"
   docker exec "$c" sh -c '
-    umask 077; f=/tmp/.kit-mongodump.yaml; trap "rm -f $f" EXIT
+    umask 077; f=/tmp/.hostkit-mongodump.yaml; trap "rm -f $f" EXIT
     printf "password: '\''%s'\''\n" "$(printf %s "$MONGODB_INITDB_ROOT_PASSWORD" | sed "s/'\''/'\'''\''/g")" > "$f"
     mongodump --quiet --config "$f" --username "$MONGODB_INITDB_ROOT_USERNAME" \
       --authenticationDatabase admin --archive' > "$STAGING_DIR/mongo/all.archive"
@@ -191,7 +191,7 @@ if [ -n "$FINAL_APP" ]; then
   . "$RESTIC_ENV_FILE"
   set +a
   log "final backup of $FINAL_APP"
-  restic backup --host "$BACKUP_HOST" --tag kit-final --tag "app:$FINAL_APP" "$STAGING_DIR" "$@"
+  restic backup --host "$BACKUP_HOST" --tag hostkit-final --tag "app:$FINAL_APP" "$STAGING_DIR" "$@"
   log "done"
   exit 0
 fi
@@ -215,15 +215,15 @@ set -a
 set +a
 
 log "uploading"
-restic backup --host "$BACKUP_HOST" --tag kit-backup --exclude-caches "${paths[@]}"
+restic backup --host "$BACKUP_HOST" --tag hostkit-backup --exclude-caches "${paths[@]}"
 
 log "applying retention: $RETENTION"
 # shellcheck disable=SC2086
 # Grouped by tag, not by path list: a change to the paths keeps one history.
-restic forget --host "$BACKUP_HOST" --tag kit-backup --group-by host,tags $RETENTION --prune
+restic forget --host "$BACKUP_HOST" --tag hostkit-backup --group-by host,tags $RETENTION --prune
 
-# Final backups of removed apps (kit lifecycle) go after FINAL_KEEP_DAYS.
-old=$(restic snapshots --host "$BACKUP_HOST" --tag kit-final --json | python3 -c '
+# Final backups of removed apps (hostkit lifecycle) go after FINAL_KEEP_DAYS.
+old=$(restic snapshots --host "$BACKUP_HOST" --tag hostkit-final --json | python3 -c '
 import datetime as dt, json, re, sys
 cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=int(sys.argv[1]))
 for s in json.load(sys.stdin) or []:
@@ -236,14 +236,14 @@ if [ -n "$old" ]; then
   restic forget $old --prune
 fi
 
-# The whole repository (nightly backups and kit-logs), as stored.
+# The whole repository (nightly backups and hostkit-logs), as stored.
 used=$(restic stats --mode raw-data --json 2>/dev/null | jq -e '.total_size') || used=0
 log "repository: $(( used / 1048576 )) MB"
-if [ "$STORAGE_ALERT_GB" -gt 0 ] && [ "$used" -gt $(( STORAGE_ALERT_GB * 1073741824 )) ] && command -v kit-alert >/dev/null; then
+if [ "$STORAGE_ALERT_GB" -gt 0 ] && [ "$used" -gt $(( STORAGE_ALERT_GB * 1073741824 )) ] && command -v hostkit-alert >/dev/null; then
   { echo "The backup repository of $BACKUP_HOST holds $(( used / 1048576 )) MB, over the $STORAGE_ALERT_GB GB set in backup_storage_alert_gb."
     echo "Past the provider's free allowance, storage is billed. Shorter retention (backup_retention,"
     echo "backup_logs_retention, backup_logs_keep_days) makes it smaller after the next nightly prune."
-  } | kit-alert "backup storage above $STORAGE_ALERT_GB GB" || log "storage alert not sent"
+  } | hostkit-alert "backup storage above $STORAGE_ALERT_GB GB" || log "storage alert not sent"
 fi
 
 if [ "$(date +%u)" = "$CHECK_WEEKDAY" ]; then

@@ -3,7 +3,7 @@
 - **Status:** Accepted; backup and restore amended by [ADR 0003](0003-off-box-encrypted-backups.md); compose files and onboarding amended by [ADR 0004](0004-app-contract-rendered-platform.md)
 - **Update:** the engines' compose files are now the rendered `services`
   stack (the engines are set in hostkit's `defaults.yml`). Onboarding by hand
-  is now `needs` in `app.yml`, and `kit provision` creates what is missing
+  is now `needs` in `app.yml`, and `hostkit provision` creates what is missing
   ([`database-onboarding.md`](../database-onboarding.md)). PostgreSQL and
   MinIO are shared engines in that stack too. Redis is unchanged: every app
   still uses database 0.
@@ -33,7 +33,7 @@ One shared instance per engine (`data-mssql`, `data-mongo`, `data-redis`,
 `data-postgres`, and `minio` for object storage), each hosting multiple
 per-app databases with per-app scoped credentials, replacing the per-app
 containers. A server runs only the engines it lists in
-`kit.services.enabled`.
+`hostkit.services.enabled`.
 
 ### Redis is a partial exception
 

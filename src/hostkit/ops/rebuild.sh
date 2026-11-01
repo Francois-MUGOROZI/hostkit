@@ -27,7 +27,7 @@
 #   2. bootstrap.yml (contract, root by key)
 #   3. the backup's secrets
 #   4. host.yml (backup timer off; alerts once the mail settings are back)
-#   5. kit-restore fetch, alerts (mail settings come back with the backup), start
+#   5. hostkit-restore fetch, alerts (mail settings come back with the backup), start
 #   6. deploy.yml
 #   7. check-server.sh
 #   8. the DNS change list
@@ -80,25 +80,25 @@ done
 T0=$(date +%s)
 step() { echo; echo "[$(date +%H:%M:%S) +$(( $(date +%s) - T0 ))s] $*"; }
 q() { grep -v -iE "post-quantum|store now|openssh.com/pq" || true; }
-OUT="${KIT_REBUILD_OUT:-$INV/.rebuild}"; mkdir -p "$OUT"
+OUT="${HOSTKIT_REBUILD_OUT:-$INV/.rebuild}"; mkdir -p "$OUT"
 
 # ---------------------------------------------------------------- 1. machine
 if [ -n "$CREATE" ]; then
   [ "$CREATE" = digitalocean ] || { echo "no adapter for $CREATE ($HOSTKIT_HOME/terraform/servers/)" >&2; exit 2; }
   NAME="${NAME:-$(basename "$INV")}"
   step "1. create $NAME on DigitalOcean ($SIZE, $REGION)"
-  : "${KIT_DO_CONTEXT:?set KIT_DO_CONTEXT to the doctl context (account) to create in}"
+  : "${HOSTKIT_DO_CONTEXT:?set HOSTKIT_DO_CONTEXT to the doctl context (account) to create in}"
   if [ -z "${DIGITALOCEAN_TOKEN:-}" ]; then
     DIGITALOCEAN_TOKEN="$(python3 -c 'import os, sys, yaml
 c = yaml.safe_load(open(os.path.expanduser("~/Library/Application Support/doctl/config.yaml")
                         if sys.platform == "darwin" else os.path.expanduser("~/.config/doctl/config.yaml")))
-print((c.get("auth-contexts") or {})[sys.argv[1]])' "$KIT_DO_CONTEXT")"
+print((c.get("auth-contexts") or {})[sys.argv[1]])' "$HOSTKIT_DO_CONTEXT")"
     export DIGITALOCEAN_TOKEN
   fi
   fps=()
   for pub in "$HOME"/.ssh/*.pub; do
     fp="$(ssh-keygen -lf "$pub" -E md5 2>/dev/null | awk '{print $2}' | sed 's/^MD5://')"
-    [ -n "$fp" ] && doctl --context "$KIT_DO_CONTEXT" compute ssh-key list --format FingerPrint --no-header \
+    [ -n "$fp" ] && doctl --context "$HOSTKIT_DO_CONTEXT" compute ssh-key list --format FingerPrint --no-header \
       | grep -qx "$fp" && fps+=("\"$fp\"")
   done
   [ "${#fps[@]}" -gt 0 ] || { echo "none of ~/.ssh/*.pub is in that DigitalOcean account" >&2; exit 1; }
@@ -198,7 +198,7 @@ ansible-playbook "${AX[@]}" -e "bootstrap_user=$GIVEN_USER" "$PB/bootstrap.yml" 
 ROOT=(ssh -p "$PORT" -o BatchMode=yes -o ServerAliveInterval=30 "root@$ADDRESS")
 
 # ------------------------------------------------------------------ 3. host
-ROOT_DIR="$(awk '/^kit_root_dir:/{print $2}' "$INV/rendered/model.yml")"
+ROOT_DIR="$(awk '/^hostkit_root_dir:/{print $2}' "$INV/rendered/model.yml")"
 if [ "$MODE" = restore ]; then
   # ------------------------------------------------------------ 4. secrets
   step "3. the backup's secrets (never printed)"
@@ -242,12 +242,12 @@ grep -E "ok=" "$OUT/host.log" | tail -1
 if [ "$MODE" = restore ]; then
   # ------------------------------------------------------------ 5. restore
   step "5. restore $BACKUP_HOST's latest backup"
-  "${ROOT[@]}" "set -a; . $ROOT_DIR/infra/backup.env; set +a; restic snapshots --host $BACKUP_HOST --tag kit-backup --latest 1 --compact 2>&1 | tail -3" 2>&1 | q
-  scp -q -P "$PORT" "$HERE/restore-server.sh" "root@$ADDRESS:/usr/local/sbin/kit-restore"
-  scp -q -P "$PORT" "$HERE/kit.py" "root@$ADDRESS:/usr/local/sbin/kit"
-  scp -q -P "$PORT" "$HERE/egress-lockdown.sh" "root@$ADDRESS:/usr/local/sbin/kit-egress"
-  "${ROOT[@]}" "chmod 755 /usr/local/sbin/kit-restore /usr/local/sbin/kit /usr/local/sbin/kit-egress; printf 'ROOT_DIR=%s\n' $ROOT_DIR > /etc/kit.conf
-    KIT_ROOT_DIR=$ROOT_DIR kit-restore fetch --host $BACKUP_HOST 2>&1" | q | grep -E "^kit-restore|Error|error" | tee "$OUT/fetch.log"
+  "${ROOT[@]}" "set -a; . $ROOT_DIR/infra/backup.env; set +a; restic snapshots --host $BACKUP_HOST --tag hostkit-backup --latest 1 --compact 2>&1 | tail -3" 2>&1 | q
+  scp -q -P "$PORT" "$HERE/restore-server.sh" "root@$ADDRESS:/usr/local/sbin/hostkit-restore"
+  scp -q -P "$PORT" "$HERE/hostkit.py" "root@$ADDRESS:/usr/local/sbin/hostkit"
+  scp -q -P "$PORT" "$HERE/egress-lockdown.sh" "root@$ADDRESS:/usr/local/sbin/hostkit-egress"
+  "${ROOT[@]}" "chmod 755 /usr/local/sbin/hostkit-restore /usr/local/sbin/hostkit /usr/local/sbin/hostkit-egress; printf 'ROOT_DIR=%s\n' $ROOT_DIR > /etc/hostkit.conf
+    HOSTKIT_ROOT_DIR=$ROOT_DIR hostkit-restore fetch --host $BACKUP_HOST 2>&1" | q | grep -E "^hostkit-restore|Error|error" | tee "$OUT/fetch.log"
   # Alerts need the mail settings the fetch just restored, and Netdata comes
   # from the internet: set them up before any isolation.
   step "   alerts and security checks (host.yml --tags monitoring,security)"
@@ -256,9 +256,9 @@ if [ "$MODE" = restore ]; then
   grep -E "ok=" "$OUT/monitoring.log" | tail -1
   if [ "$ISOLATE" = true ]; then
     step "   isolating it from the internet (it now holds real data and real credentials)"
-    "${ROOT[@]}" 'kit-egress on && kit-egress persist >/dev/null' 2>&1 | q
+    "${ROOT[@]}" 'hostkit-egress on && hostkit-egress persist >/dev/null' 2>&1 | q
   fi
-  "${ROOT[@]}" "KIT_ROOT_DIR=$ROOT_DIR kit-restore start 2>&1" | q | grep -E "^kit-restore|kit: " | tee "$OUT/start.log"
+  "${ROOT[@]}" "HOSTKIT_ROOT_DIR=$ROOT_DIR hostkit-restore start 2>&1" | q | grep -E "^hostkit-restore|hostkit: " | tee "$OUT/start.log"
 fi
 
 # ------------------------------------------------------------------ 6. deploy
@@ -275,7 +275,7 @@ if [ "$MODE" = fresh ]; then
 fi
 step "6. the repository's state (deploy.yml)"
 ansible-playbook "${AX[@]}" "$PB/deploy.yml" > "$OUT/deploy.log" 2>&1 || echo "  deploy reported a problem (see $OUT/deploy.log; e.g. an app not healthy yet)"
-grep -E "kit: |failed=" "$OUT/deploy.log" | tail -12
+grep -E "hostkit: |failed=" "$OUT/deploy.log" | tail -12
 
 # ------------------------------------------------------------------ 7. checks
 PUBLIC_IP="$(ansible-inventory -i "$INV" --list 2>/dev/null | python3 -c 'import json, sys
@@ -285,7 +285,7 @@ PUBLIC_IP="${PUBLIC_IP:-$ADDRESS}"
 step "7. every site, asked at $PUBLIC_IP (DNS is not used)"
 bash "$HERE/check-server.sh" -i "$INV" "$PUBLIC_IP" "$PORT" > "$OUT/check.txt" 2>&1 || true
 sed -n '/## sites/,/## ports/p' "$OUT/check.txt" | grep -v "^##" | awk '{printf "  %-42s %s %s\n", $1, $2, $3}'
-"${ROOT[@]}" 'kit status' 2>/dev/null | q | awk '$4 != "healthy" && $4 != "running"' | sed 's/^/  not healthy: /' || true
+"${ROOT[@]}" 'hostkit status' 2>/dev/null | q | awk '$4 != "healthy" && $4 != "running"' | sed 's/^/  not healthy: /' || true
 
 # ---------------------------------------------------------------------- 8. DNS
 step "8. DNS: point these records at $PUBLIC_IP"

@@ -1,18 +1,18 @@
 # Writes <server-folder>/rendered/ — run after changing hostkit (a new version),
-# the server's kit: settings or any apps/*/app.yml, and commit the result:
+# the server's hostkit: settings or any apps/*/app.yml, and commit the result:
 #   hostkit render <server-folder>
 # Local only (nothing connects to the server). Needs Docker.
 - name: Render the server's configuration
   hosts: all
   gather_facts: false
   vars:
-    kit_out: "{{ inventory_dir }}/rendered"
+    hostkit_out: "{{ inventory_dir }}/rendered"
   tasks:
     - name: Model
       ansible.builtin.import_role:
-        name: kit
+        name: hostkit
         tasks_from: model
     - name: Render
       ansible.builtin.import_role:
-        name: kit
+        name: hostkit
         tasks_from: render

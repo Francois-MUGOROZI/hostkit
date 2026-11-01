@@ -1,0 +1,8 @@
+# Daily drift check (systemd OnCalendar); off on rehearsal copies if wanted.
+hostkit_drift_schedule: "*-*-* 07:15:00"
+hostkit_drift_timer_enabled: true
+
+# Checkouts of apps that live in their own repository (source: in app.yml).
+hostkit_sources_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.cache/hostkit/sources/{{ inventory_hostname }}"
+# true: read outside apps from rendered/stacks/<app>/source/ (CI, no access to their repositories).
+hostkit_sources_offline: false

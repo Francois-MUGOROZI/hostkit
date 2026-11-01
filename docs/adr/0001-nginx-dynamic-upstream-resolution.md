@@ -2,10 +2,10 @@
 
 - **Status:** Accepted; implementation superseded by [ADR 0004](0004-app-contract-rendered-platform.md)
 - **Update:** the decision stands; the hand-written files it names are gone.
-  The shared-network bootstrap script became `kit networks`; the nginx image
+  The shared-network bootstrap script became `hostkit networks`; the nginx image
   and the resolver are now `edge.*` in hostkit's `defaults.yml`; each app's
   site file is rendered to `config/edge/nginx/sites/<app>.conf`; the shared
-  proxy include is rendered from a template in the `kit` role. Every
+  proxy include is rendered from a template in the `hostkit` role. Every
   upstream also says `keepalive 0`: nginx 1.29.7+ reuses upstream
   connections by default, and Node then answered some requests with a bare
   400. The per-app networks under "Secondary hardening" were never done:
@@ -51,7 +51,7 @@ unaffected. Some images already set this; others did not.)
 A second, related hazard: `apps_network` is `external: true` in every stack. If
 it is not pre-created, a stack auto-creates a project-prefixed copy and the edge
 and apps split onto different networks — total resolution failure. Addressed by
-a bootstrap step that creates the shared networks (`kit networks`) + a documented deploy order.
+a bootstrap step that creates the shared networks (`hostkit networks`) + a documented deploy order.
 
 ## Secondary cause — nginx caches upstream IPs at startup
 

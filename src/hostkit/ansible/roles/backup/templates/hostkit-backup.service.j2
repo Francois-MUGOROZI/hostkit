@@ -1,0 +1,15 @@
+# Rendered by Ansible (roles/backup).
+[Unit]
+Description=Off-box encrypted backup (restic)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostkit-backup
+# systemd gives no $HOME; without a cache restic re-downloads its index every run.
+CacheDirectory=hostkit-backup
+Environment=RESTIC_CACHE_DIR=/var/cache/hostkit-backup
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h

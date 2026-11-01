@@ -47,7 +47,7 @@ Prerequisites on your machine:
 cp -R "$(hostkit path)/examples/hello-server" ./my-server && chmod -R u+w ./my-server
 #    (chmod: files copied from the install keep its modes, which may be read-only)
 #    edit my-server/hosts.yml (address) and my-server/host_vars/my-server.yml
-#    (ssh_admin_keys, kit.edge.acme_email, the engines), and my-server/apps/
+#    (ssh_admin_keys, hostkit.edge.acme_email, the engines), and my-server/apps/
 
 # 2. Write my-server/rendered/ from the settings and apps, and read the diff
 hostkit render my-server
@@ -90,7 +90,7 @@ hostkit_version: "0.2.0"
 ## Operations
 
 Every operation runs from any folder. For a playbook, extra arguments pass
-through to `ansible-playbook` (`--check --diff`, `-e kit_stacks=shop,edge`,
+through to `ansible-playbook` (`--check --diff`, `-e hostkit_stacks=shop,edge`,
 `--tags backup`).
 
 | Command | What it does |
@@ -114,8 +114,8 @@ Secrets for backup access live in `$HOSTKIT_SECRETS` (default
 `~/.config/hostkit/secrets.env`), never in a repository; hostkit refuses a
 file that git tracks. Layout: [docs/secrets.env.example](docs/secrets.env.example).
 
-The server-side command is still `kit` (`kit status`, `kit drift`, `kit up`),
-with `kit-*` units, `/etc/kit.conf` and the `kit:` settings key.
+The server-side command is still `hostkit` (`hostkit status`, `hostkit drift`, `hostkit up`),
+with `hostkit-*` units, `/etc/hostkit.conf` and the `hostkit:` settings key.
 
 ## Documentation
 
@@ -125,12 +125,12 @@ with `kit-*` units, `/etc/kit.conf` and the `kit:` settings key.
 | [docs/app-contract.md](docs/app-contract.md) | Adding or changing an app: domains, routes, CSP sources, databases, memory, writable folders; pausing or removing an app |
 | [docs/edge.md](docs/edge.md) | What terminates TLS (`edge.tls`), and what Caddy and nginx do to a request: headers, limits, filters, logs, CSP, HSTS, status codes |
 | [docs/services.md](docs/services.md) | The shared engines, and the MinIO image you must choose |
-| [docs/database-onboarding.md](docs/database-onboarding.md) | What the kit creates for an app, per engine; backups and restore of one database |
+| [docs/database-onboarding.md](docs/database-onboarding.md) | What hostkit creates for an app, per engine; backups and restore of one database |
 | [docs/operators.md](docs/operators.md) | Who can operate the servers; adding or removing an operator; break-glass access |
 | [docs/rebuild-server.md](docs/rebuild-server.md) | A new server, or one rebuilt from the backup, in one command |
 | [docs/upgrades.md](docs/upgrades.md) | Moving a pinned version: nginx, Caddy, the engines, Docker, Netdata, Grype, Ubuntu |
 | [docs/adr/](docs/adr/) | Why things are the way they are (decisions 0001 to 0005) |
-| [src/hostkit/ansible/README.md](src/hostkit/ansible/README.md) | Reference: every role and setting, the deploy, the `kit` command, backups, alerts, security checks |
+| [src/hostkit/ansible/README.md](src/hostkit/ansible/README.md) | Reference: every role and setting, the deploy, the `hostkit` command, backups, alerts, security checks |
 | [src/hostkit/ops/README.md](src/hostkit/ops/README.md) | Reference: every script |
 | [src/hostkit/terraform/servers/digitalocean/README.md](src/hostkit/terraform/servers/digitalocean/README.md) | The DigitalOcean machine adapter |
 

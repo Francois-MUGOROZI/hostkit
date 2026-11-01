@@ -41,7 +41,7 @@ USAGE = f"""usage: hostkit <operation> [arguments]
 
 Server folder operations (extra arguments go to ansible-playbook or the script):
   render <folder> [args]       write <folder>/rendered/ from the settings and apps
-  deploy <folder> [args]       ship the rendered state and start the stacks (--check --diff, -e kit_stacks=…)
+  deploy <folder> [args]       ship the rendered state and start the stacks (--check --diff, -e hostkit_stacks=…)
   host <folder> [args]         host setup roles (--tags backup, --check --diff)
   bootstrap <folder> [args]    take over a machine once (-e ansible_host=<ip> …)
   validate <folder>… [checks]  render, nginx, keepalive, compose, edge (edge --update records answers)

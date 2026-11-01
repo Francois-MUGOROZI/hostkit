@@ -1,10 +1,10 @@
 # The server's clock zone. Backup and update schedules run in server time.
 base_timezone: Etc/UTC
-# Small tools the kit's scripts rely on.
+# Small tools hostkit's scripts rely on.
 base_packages: [ca-certificates, curl, rsync, python3, jq]
 # A swap file of this many GB (0 = none). A buffer for the server and its
 # core services under memory pressure; app containers get no swap (their
-# ceiling is RAM only, see platform/defaults.yml app.container.swap). To change
+# ceiling is RAM only, see hostkit's defaults.yml app.container.swap). To change
 # the size later: swapoff the file, delete it, re-run. Left alone if another
 # swap (file or partition) is already active.
 base_swap_gb: 0
@@ -13,7 +13,7 @@ base_swap_file: /swapfile
 # real pressure.
 base_swappiness: 10
 # The system journal: the server's services and every container's output
-# (platform/defaults.yml app.container.logging). Entries older than this many
+# (hostkit's defaults.yml app.container.logging). Entries older than this many
 # days, or beyond this much disk, are dropped oldest first. A copy goes off
 # the server every hour (roles/backup, backup_logs_*).
 base_journal_keep_days: 90

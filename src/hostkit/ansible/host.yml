@@ -5,8 +5,8 @@
   gather_facts: true
   gather_subset: [min]
   pre_tasks:
-    # Lists the kit works out from the apps (which engines and volumes to back
-    # up); written by render.yml. Absent on a server that does not use the kit.
+    # Lists hostkit works out from the apps (which engines and volumes to back
+    # up); written by render.yml. Absent on a server that does not use hostkit.
     - name: Values derived from the apps
       ansible.builtin.include_vars:
         file: "{{ inventory_dir }}/rendered/model.yml"

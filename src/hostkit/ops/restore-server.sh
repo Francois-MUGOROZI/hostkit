@@ -6,28 +6,28 @@
 # (stacks/ORDER: services, apps, edge).
 #
 # Two stages, so a rehearsal copy can be cut off from the internet in between
-# (platform/ops/egress-lockdown.sh) — it must not reach real services:
+# (ops/egress-lockdown.sh) — it must not reach real services:
 #   fetch  restore files from restic, pull every stack's images   (needs internet)
 #   start  networks → volumes → services → load dumps → apps → edge
 #
-# Prerequisites on the target: Docker + compose plugin, restic, the kit
-# command (platform/ops/kit.py as /usr/local/sbin/kit), a registry login able
+# Prerequisites on the target: Docker + compose plugin, restic, hostkit
+# command (ops/hostkit.py as /usr/local/sbin/hostkit), a registry login able
 # to pull the app images, and the backup target file
 # (<root_dir>/infra/backup.env + its password file).
 #
 # Usage: restore-server.sh fetch --host <backup-host> [--snapshot <id>]
 #        restore-server.sh start
-# Env:   KIT_ROOT_DIR (default /root)
+# Env:   HOSTKIT_ROOT_DIR (default /root)
 
 set -Eeuo pipefail
 
-ROOT_DIR="${KIT_ROOT_DIR:-/root}"
+ROOT_DIR="${HOSTKIT_ROOT_DIR:-/root}"
 ENV_FILE="$ROOT_DIR/infra/backup.env"
-WORK="/var/lib/kit-restore"
+WORK="/var/lib/hostkit-restore"
 STACKS="$ROOT_DIR/stacks"
-STAGING="$WORK/var/lib/kit-backup/staging"
+STAGING="$WORK/var/lib/hostkit-backup/staging"
 
-log() { echo "kit-restore: $*"; }
+log() { echo "hostkit-restore: $*"; }
 trap 'log "FAILED at line $LINENO"' ERR
 
 stacks() { grep -v '^#' "$STACKS/ORDER"; }
@@ -71,13 +71,13 @@ fetch() {
   # shellcheck source=/dev/null
   . "$ENV_FILE"
   set +a
-  export RESTIC_CACHE_DIR=/var/cache/kit-restore
+  export RESTIC_CACHE_DIR=/var/cache/hostkit-restore
 
   log "restoring snapshot $snapshot of $host into $WORK"
   rm -rf "$WORK"; mkdir -p "$WORK"; chmod 700 "$WORK"
   if [ "$snapshot" = "latest" ]; then
     # The nightly backups only: an archive snapshot (other tag) may be newer.
-    restic restore latest --host "$host" --tag kit-backup --target "$WORK"
+    restic restore latest --host "$host" --tag hostkit-backup --target "$WORK"
   else
     restic restore "$snapshot" --target "$WORK"
   fi
@@ -97,15 +97,15 @@ fetch() {
   done
 
   # The registry tokens came back with infra/; log in before pulling.
-  if command -v kit-registry-login >/dev/null; then
-    kit-registry-login --dir "$ROOT_DIR/infra" || log "registry login: see above (public images still pull)"
+  if command -v hostkit-registry-login >/dev/null; then
+    hostkit-registry-login --dir "$ROOT_DIR/infra" || log "registry login: see above (public images still pull)"
   fi
   log "pulling images"
-  # `kit pull`, not `docker compose pull`: it also fetches the images services
+  # `hostkit pull`, not `docker compose pull`: it also fetches the images services
   # mount (e.g. a build step's output), which `start` (--pull never) cannot.
   local s
   while read -r s; do
-    kit pull "$s" || log "$s: some images could not be fetched (see above)"
+    hostkit pull "$s" || log "$s: some images could not be fetched (see above)"
   done < <(stacks)
   log "fetch complete — next: start"
 }
@@ -133,7 +133,7 @@ load_mssql() {
 
 mongo_restore_once() {
   docker exec -i "$1" sh -c '
-    umask 077; f=/tmp/.kit-mongorestore.yaml; trap "rm -f $f" EXIT
+    umask 077; f=/tmp/.hostkit-mongorestore.yaml; trap "rm -f $f" EXIT
     printf "password: '\''%s'\''\n" "$(printf %s "$MONGODB_INITDB_ROOT_PASSWORD" | sed "s/'\''/'\'''\''/g")" > "$f"
     mongorestore --config "$f" --username "$MONGODB_INITDB_ROOT_USERNAME" \
       --authenticationDatabase admin --archive --drop' < "$STAGING/mongo/all.archive" > "$WORK/mongorestore.log" 2>&1 \
@@ -194,14 +194,14 @@ restore_volumes() {
 start() {
   [ -d "$WORK" ] || { echo "run fetch first" >&2; exit 2; }
   log "networks"
-  kit networks
+  hostkit networks
   # External volumes first, filled from the backup before anything that uses
   # them runs: certificates and objects are in place when Caddy/MinIO start.
   log "volumes"
-  kit volumes
+  hostkit volumes
   restore_volumes
   log "services"
-  kit up services --pull never || log "services: not all healthy yet (dumps are retried)"
+  hostkit up services --pull never || log "services: not all healthy yet (dumps are retried)"
   load_mssql
   load_mongo
   load_postgres
@@ -210,12 +210,12 @@ start() {
   while read -r s; do
     case "$s" in services|edge) continue ;; esac
     log "stack: $s"
-    kit up "$s" --pull never || log "$s: not healthy yet — see kit status"
+    hostkit up "$s" --pull never || log "$s: not healthy yet — see hostkit status"
   done < <(stacks)
   log "edge"
-  kit up edge --pull never || true
+  hostkit up edge --pull never || true
   log "start complete"
-  kit status
+  hostkit status
 }
 
 case "${1:-}" in

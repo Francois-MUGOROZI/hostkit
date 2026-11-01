@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 """The server's security checks, run by systemd timers (Ansible role `security`).
 
-  kit-security watch    hourly: programs and files an attacker leaves behind,
-                        containers the kit did not start or that can reach the
+  hostkit-security watch    hourly: programs and files an attacker leaves behind,
+                        containers hostkit did not start or that can reach the
                         host, new listening ports, SSH logins from a new
                         network, changed login and start-up files
-  kit-security files    daily: package files changed on disk (debsums)
-  kit-security images   weekly: known flaws that have a fix, in every image in
+  hostkit-security files    daily: package files changed on disk (debsums)
+  hostkit-security images   weekly: known flaws that have a fix, in every image in
                         use, by app (Grype)
-  kit-security digest   weekly: what was tried against the server
-  kit-security apps     daily: apps whose server errors or slowness lasted
+  hostkit-security digest   weekly: what was tried against the server
+  hostkit-security apps     daily: apps whose server errors or slowness lasted
                         (visitors the edge refused left out)
-  kit-security certs    daily (edge.tls: certs): certificates nginx serves that
+  hostkit-security certs    daily (edge.tls: certs): certificates nginx serves that
                         expire within CERT_WARN_DAYS
 
   --show                print the report only: nothing sent, nothing remembered
 
 Each run writes its report to REPORT_DIR/<UTC day>/<check>-<HHMM>.txt (copied
 off the server every hour with the logs, roles/backup). Findings are lines that
-start with "! ". Email goes through kit-alert: a finding when it first appears,
+start with "! ". Email goes through hostkit-alert: a finding when it first appears,
 then once every REMIND_HOURS while it lasts; a one-off event (a login, a port, a
 changed file) once. The images check also sends everything it found on its
 first run of each month.
 
-Config: /etc/kit-security/security.conf (KEY="value" lines).
+Config: /etc/hostkit-security/security.conf (KEY="value" lines).
 """
 
 import argparse
@@ -42,16 +42,16 @@ import subprocess
 import sys
 import time
 
-CONF = os.environ.get("KIT_SECURITY_CONF", "/etc/kit-security/security.conf")
+CONF = os.environ.get("HOSTKIT_SECURITY_CONF", "/etc/hostkit-security/security.conf")
 DEFAULTS = {
-    "REPORT_DIR": "/var/log/kit/security",
-    "STATE_DIR": "/var/lib/kit-security",
+    "REPORT_DIR": "/var/log/hostkit/security",
+    "STATE_DIR": "/var/lib/hostkit-security",
     "STACKS_DIR": "/root/stacks",
     "TEMP_DIRS": "/tmp /var/tmp /dev/shm",
     "REMIND_HOURS": "24",
     "WATCH_FILES": "",
     "GRYPE": "/usr/local/bin/grype",
-    "GRYPE_DB_DIR": "/var/cache/kit-security/grype",
+    "GRYPE_DB_DIR": "/var/cache/hostkit-security/grype",
     "SEVERITIES": "Critical High",
     "DEBSUMS_IGNORE": "",
     "NGINX_LOG_DIR": "/var/log/nginx",
@@ -64,7 +64,7 @@ DEFAULTS = {
     "APPS_MIN_SLOW": "5",
     "APPS_SLOW_PERCENT": "20",
     "APPS_MIN_MINUTES": "30",
-    "ALERT": "kit-alert",
+    "ALERT": "hostkit-alert",
     "CERT_WARN_DAYS": "21",
 }
 
@@ -78,8 +78,8 @@ SYSTEM_DIRS = ("/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/", "/snap/"
 CONTAINER_ID = re.compile(r"(?:docker-|/docker/)([0-9a-f]{64})")
 ACCEPTED = re.compile(r"^Accepted (\S+) for (\S+) from (\S+) port \d+ [^\s:]+(?:: (\S+) (\S+))?")
 FAILED = re.compile(r"(?:Failed \S+ for (?:invalid user )?\S+|Invalid user \S+|authenticating user \S+) from (\S+)")
-EGRESS = re.compile(r"kit-egress\[([a-z]+)\].* SRC=(\S+) DST=(\S+).* PROTO=(\S+)(?:.* DPT=(\d+))?")
-# platform/defaults.yml edge.logs.format: time host address "request" status ...
+EGRESS = re.compile(r"hostkit-egress\[([a-z]+)\].* SRC=(\S+) DST=(\S+).* PROTO=(\S+)(?:.* DPT=(\d+))?")
+# hostkit's defaults.yml edge.logs.format: time host address "request" status ...
 ACCESS = re.compile(r'^(\S+) (\S+) (\S+) "([^"]*)" (\d{3}) ')
 WALK_LIMIT = 5000
 
@@ -369,7 +369,7 @@ def cmd_watch(conf, show):
     state, report = State(conf, "watch"), Report(conf, "watch", show)
     temp = conf["TEMP_DIRS"].split()
     learn_only = state.fresh
-    report.add(f"kit-security watch, {utcnow():%Y-%m-%d %H:%M} UTC")
+    report.add(f"hostkit-security watch, {utcnow():%Y-%m-%d %H:%M} UTC")
     findings, events = {}, []
     cs = containers()
     by_id = {c["id"]: c for c in cs}
@@ -395,8 +395,8 @@ def cmd_watch(conf, show):
     for c in cs:
         wd = c["labels"].get("com.docker.compose.project.working_dir", "")
         if not wd.startswith(stacks):
-            findings[f"container|{c['name']}|not-kit"] = \
-                f"{c['name']}: a container the kit did not start ({c['image']})"
+            findings[f"container|{c['name']}|not-hostkit"] = \
+                f"{c['name']}: a container hostkit did not start ({c['image']})"
         reach = [x for x, bad in (("privileged", c["privileged"]), ("host network", c["network"] == "host"),
                                   ("host processes", c["pid_mode"] == "host"),
                                   ("the Docker socket", any(m.endswith("docker.sock") for m in c["mounts"])))
@@ -471,7 +471,7 @@ def cmd_watch(conf, show):
 
 def cmd_files(conf, show):
     state, report = State(conf, "files"), Report(conf, "files", show)
-    report.add(f"kit-security files (debsums), {utcnow():%Y-%m-%d %H:%M} UTC")
+    report.add(f"hostkit-security files (debsums), {utcnow():%Y-%m-%d %H:%M} UTC")
     ignore = conf["DEBSUMS_IGNORE"].split()
     r = subprocess.run(["debsums", "-c"], capture_output=True, text=True)
     findings = {}
@@ -526,11 +526,11 @@ def cmd_images(conf, show):
     severities = conf["SEVERITIES"].split()
     env = dict(os.environ, GRYPE_DB_CACHE_DIR=conf["GRYPE_DB_DIR"], GRYPE_CHECK_FOR_APP_UPDATE="false",
                GRYPE_DB_AUTO_UPDATE="false")
-    report.add(f"kit-security images (Grype, fixable {'/'.join(severities)}), {utcnow():%Y-%m-%d %H:%M} UTC")
+    report.add(f"hostkit-security images (Grype, fixable {'/'.join(severities)}), {utcnow():%Y-%m-%d %H:%M} UTC")
     run([conf["GRYPE"], "db", "update"], env=env)
     images = collections.OrderedDict()
     for c in sorted(containers(), key=lambda c: c["name"]):
-        app = c["labels"].get("kit.app") or "platform (" + c["labels"].get("kit.role", "core") + ")"
+        app = c["labels"].get("hostkit.app") or "platform (" + c["labels"].get("hostkit.role", "core") + ")"
         i = images.setdefault(c["image_id"], {"ref": c["image"], "apps": set()})
         i["apps"].add(app)
     rows, by_app = [], collections.defaultdict(list)
@@ -588,7 +588,7 @@ def images_body(conf, by_app, new, monthly, per_image=10):
     lines += ["",
               "Each line: severity, flaw, package, the version in the image, the version that fixes it.",
               "An app's flaws are for its team: rebuilding the image on a current base image and",
-              "dependencies fixes most. Platform images (platform/defaults.yml) are ours.",
+              "dependencies fixes most. Platform images (hostkit's defaults.yml) are ours.",
               "Every line: " + os.path.join(conf["REPORT_DIR"], f"{utcnow():%Y-%m-%d}", "images-*.txt")
               + " (fetch-logs.sh security/)."]
     return "\n".join(lines) + "\n"
@@ -899,7 +899,7 @@ def cert_findings(certs_dir, now, warn_days):
 def cmd_certs(conf, show):
     state, report = State(conf, "certs"), Report(conf, "certs", show)
     certs_dir = os.path.join(os.path.dirname(conf["STACKS_DIR"].rstrip("/")), "config", "edge", "certs")
-    report.add(f"kit-security certs ({certs_dir}), {utcnow():%Y-%m-%d %H:%M} UTC")
+    report.add(f"hostkit-security certs ({certs_dir}), {utcnow():%Y-%m-%d %H:%M} UTC")
     findings = cert_findings(certs_dir, utcnow(), int(conf["CERT_WARN_DAYS"]))
     for text in sorted(findings.values()):
         report.finding(text)
@@ -915,7 +915,7 @@ def cmd_certs(conf, show):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="kit-security", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="hostkit-security", description=__doc__.split("\n")[0])
     ap.add_argument("check", choices=["watch", "files", "images", "digest", "apps", "certs"])
     ap.add_argument("--show", action="store_true", help="print the report; send and remember nothing")
     a = ap.parse_args(argv)

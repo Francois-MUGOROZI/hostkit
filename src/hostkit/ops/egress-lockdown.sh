@@ -15,7 +15,7 @@
 set -euo pipefail
 
 IFACE="${2:-eth0}"
-TAG="kit-egress-lockdown"
+TAG="hostkit-egress-lockdown"
 
 # grep -c, not -q: under pipefail, -q exiting early makes iptables die of
 # SIGPIPE and the whole test read as false.
@@ -46,8 +46,8 @@ case "${1:-}" in
     if active; then echo "on"; else echo "off"; fi
     ;;
   persist)
-    install -m 0700 "$(readlink -f "$0")" /usr/local/sbin/kit-egress-lockdown
-    cat > /etc/systemd/system/kit-egress-lockdown.service <<UNIT
+    install -m 0700 "$(readlink -f "$0")" /usr/local/sbin/hostkit-egress-lockdown
+    cat > /etc/systemd/system/hostkit-egress-lockdown.service <<UNIT
 [Unit]
 Description=Cut this rehearsal copy off from the internet before Docker starts
 Before=docker.service
@@ -56,17 +56,17 @@ After=network-pre.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/kit-egress-lockdown on $IFACE
+ExecStart=/usr/local/sbin/hostkit-egress-lockdown on $IFACE
 
 [Install]
 WantedBy=multi-user.target docker.service
 UNIT
-    systemctl daemon-reload && systemctl enable kit-egress-lockdown.service >/dev/null
+    systemctl daemon-reload && systemctl enable hostkit-egress-lockdown.service >/dev/null
     echo "lockdown will be applied at every boot, before Docker"
     ;;
   unpersist)
-    systemctl disable kit-egress-lockdown.service >/dev/null 2>&1 || true
-    rm -f /etc/systemd/system/kit-egress-lockdown.service && systemctl daemon-reload
+    systemctl disable hostkit-egress-lockdown.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/hostkit-egress-lockdown.service && systemctl daemon-reload
     echo "boot-time lockdown removed"
     ;;
   *) echo "usage: $0 {on|off|status|persist|unpersist} [iface]" >&2; exit 2 ;;

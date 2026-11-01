@@ -1,14 +1,14 @@
-# The server's security checks (platform/ops/security.py, `kit-security`).
+# The server's security checks (ops/security.py, `hostkit-security`).
 # Each writes a report into security_report_dir (copied off the server every
-# hour with the logs, roles/backup) and emails through kit-alert
+# hour with the logs, roles/backup) and emails through hostkit-alert
 # (roles/monitoring) when it finds something new, then once every
 # security_remind_hours while it lasts.
 security_checks: true
-security_report_dir: "{{ backup_logs_dir | default('/var/log/kit') }}/security"
-security_state_dir: /var/lib/kit-security
+security_report_dir: "{{ backup_logs_dir | default('/var/log/hostkit') }}/security"
+security_state_dir: /var/lib/hostkit-security
 
 # When each check runs (systemd OnCalendar, server time):
-#   watch   programs and files an attacker leaves behind, containers the kit
+#   watch   programs and files an attacker leaves behind, containers hostkit
 #           did not start or that can reach the host, new listening ports,
 #           SSH logins from a new network, changed login and start-up files
 #   files   package files changed on disk (debsums)
@@ -26,13 +26,13 @@ security_schedule:
 security_remind_hours: 24
 
 # edge.tls: certs only: a daily check emails when a certificate nginx serves
-# expires within security_cert_warn_days (kit-security certs).
+# expires within security_cert_warn_days (hostkit-security certs).
 security_certs_schedule: "*-*-* 06:45:00"
 security_cert_warn_days: 21
 # Every check this server runs: the schedule above, plus certs in certs mode.
 security_timers: >-
   {{ security_schedule | combine({'certs': security_certs_schedule}
-     if (kit | default({})).edge | default({}) is mapping and ((kit | default({})).edge | default({})).tls | default('caddy') == 'certs'
+     if (hostkit | default({})).edge | default({}) is mapping and ((hostkit | default({})).edge | default({})).tls | default('caddy') == 'certs'
      else {}) }}
 
 # The daily apps check reads each app's nginx log in 10-minute periods. A

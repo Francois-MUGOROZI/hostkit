@@ -1,0 +1,15 @@
+# Rendered by Ansible (roles/firewall).
+[Unit]
+Description=Host firewall rules for Docker traffic
+After=docker.service
+Requires=docker.service
+# Restarted with Docker, so the rules are back as soon as Docker is.
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hostkit-firewall
+
+[Install]
+WantedBy=docker.service

@@ -1,0 +1,16 @@
+# Rendered by Ansible (roles/security).
+[Unit]
+Description=Security check: %i (hostkit-security)
+OnFailure=hostkit-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostkit-security %i
+# Light on a small server: lowest CPU and disk priority, a memory ceiling, and
+# under memory pressure the kernel stops a check before any app. The weekly
+# image scan needs the most (~1 GB for a few minutes with a 1 GB Node image).
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=2G
+OOMScoreAdjust=500
+TimeoutStartSec=3h

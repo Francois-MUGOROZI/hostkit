@@ -1,6 +1,6 @@
 - name: Apply firewall rules
   ansible.builtin.systemd_service:
-    name: kit-firewall
+    name: hostkit-firewall
     state: restarted
     daemon_reload: true
   # In check mode the unit file was not written, so there is nothing to restart.

@@ -1,8 +1,0 @@
-# Daily drift check (systemd OnCalendar); off on rehearsal copies if wanted.
-kit_drift_schedule: "*-*-* 07:15:00"
-kit_drift_timer_enabled: true
-
-# Checkouts of apps that live in their own repository (source: in app.yml).
-kit_sources_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.cache/kit/sources/{{ inventory_hostname }}"
-# true: read outside apps from rendered/stacks/<app>/source/ (CI, no access to their repositories).
-kit_sources_offline: false

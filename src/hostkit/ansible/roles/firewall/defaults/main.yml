@@ -11,12 +11,12 @@ firewall_allow_tcp:
 firewall_remove_rules: []
 
 # Addresses neither containers (DOCKER-USER) nor the host (OUTPUT) may reach.
-# Re-applied at boot and after every Docker restart by kit-firewall.service.
+# Re-applied at boot and after every Docker restart by hostkit-firewall.service.
 # Removing an address takes effect at the next reboot.
 firewall_block_ips: []
 
 # Egress control for containers: off | log | enforce. "log" records new
-# outbound connections that the allowlist would refuse (kit-firewall report);
+# outbound connections that the allowlist would refuse (hostkit-firewall report);
 # switch to "enforce" once the log shows only what should be blocked.
 # The 2026 reverse shell used TCP 20026 — any port not listed is refused.
 firewall_egress_mode: "off"

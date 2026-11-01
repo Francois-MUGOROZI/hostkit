@@ -15,7 +15,7 @@ By hand, from that folder:
 
 ```bash
 cd <server-folder>/.hostkit/terraform
-export DIGITALOCEAN_TOKEN=...   # hostkit rebuild needs KIT_DO_CONTEXT=<doctl context> instead, and reads the token from it
+export DIGITALOCEAN_TOKEN=...   # hostkit rebuild needs HOSTKIT_DO_CONTEXT=<doctl context> instead, and reads the token from it
 terraform init
 terraform apply -var name=<name> -var size=s-4vcpu-8gb -var region=fra1 \
   -var 'ssh_key_fingerprints=["aa:bb:…"]'

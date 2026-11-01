@@ -5,7 +5,7 @@ name: hello
 services:
   hello-web:
     image: traefik/whoami:v1.10
-    command: ["--port", "8080"]      # unprivileged port: the kit drops every capability
+    command: ["--port", "8080"]      # unprivileged port: hostkit drops every capability
     expose: ["8080"]
     env_file:
       - ${APP_DIR}/.env

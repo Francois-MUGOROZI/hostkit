@@ -9,7 +9,7 @@ How an app gets a database on them: [database-onboarding.md](database-onboarding
 A server lists the engines it runs in its host_vars:
 
 ```yaml
-kit:
+hostkit:
   services:
     enabled: [postgres, redis]       # any of: mssql, mongo, redis, postgres, minio
 ```
@@ -17,7 +17,7 @@ kit:
 - Everything else about an engine (image, memory ceiling, health check, port)
   has a default in hostkit's `defaults.yml` under `services.engines.<name>`
   (`hostkit path` shows where it is installed). Change a key for one server in
-  the same `kit.services.engines.<name>` place of its host_vars.
+  the same `hostkit.services.engines.<name>` place of its host_vars.
 - Turning an engine off never removes its volume. The render refuses to turn
   one off while an app still has a `need` on it.
 - Each engine has its own network (`mssql_network`, `mongo_network`,
@@ -49,7 +49,7 @@ Set the image in the server's host_vars, pinned by digest so a moved tag
 cannot change what starts:
 
 ```yaml
-kit:
+hostkit:
   services:
     enabled: [postgres, minio]
     engines:
@@ -66,9 +66,9 @@ Find the digest with
 |---|---|---|
 | Build or mirror the last upstream release yourself | Build the last upstream source release, or copy a release image you already hold, into a registry you control | Full control and the same behaviour as today; you own security fixes from now on, and none will come upstream |
 | A maintained fork | Use a fork that publishes images and keeps patching | Fixes keep arriving; you trust a new maintainer, and the fork may drift from upstream behaviour |
-| Another S3-compatible server | Move apps to a different object store, outside the `minio` engine | Supported and maintained software; apps need their S3 settings changed, and the kit's `minio` need (bucket, scoped user and policy) does not apply to it |
+| Another S3-compatible server | Move apps to a different object store, outside the `minio` engine | Supported and maintained software; apps need their S3 settings changed, and hostkit's `minio` need (bucket, scoped user and policy) does not apply to it |
 
-None of these is the kit's recommendation: it depends on how long you expect
+None of these is hostkit's recommendation: it depends on how long you expect
 to run the server, who can keep an image patched, and how much the apps rely
 on MinIO-specific behaviour.
 
@@ -76,7 +76,7 @@ on MinIO-specific behaviour.
 
 Upstream stopped publishing images and archived the project, so:
 - the image you pin will not get upstream security fixes;
-- the weekly image scan (`kit-security images`) will list its flaws once a fix
+- the weekly image scan (`hostkit-security images`) will list its flaws once a fix
   exists somewhere else, and nobody will ship it to you;
 - a registry that deletes the old image breaks the next rebuild. Keep your copy
   in a registry you control, and keep the digest pinned.

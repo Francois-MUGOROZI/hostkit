@@ -1,4 +1,4 @@
-# A minimal app: one site, one service, and a database the kit creates.
+# A minimal app: one site, one service, and a database hostkit creates.
 project: hello
 
 sites:

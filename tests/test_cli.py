@@ -35,7 +35,7 @@ def server(tmp_path, pin=None, extra=""):
 
 @pytest.mark.parametrize("op,playbook", sorted(cli.PLAYBOOKS.items()))
 def test_playbook_operations_pass_extra_arguments_through(op, playbook):
-    extra = ["--check", "--diff", "-e", "kit_stacks=shop,edge", "--tags", "backup"]
+    extra = ["--check", "--diff", "-e", "hostkit_stacks=shop,edge", "--tags", "backup"]
     assert cli.command(op, ["srv", *extra]) == [
         "ansible-playbook", "-i", "srv", str(HOME / "ansible" / playbook), *extra]
 
@@ -250,7 +250,7 @@ def rebuild_env(tmp_path):
     folder = server(repo)
     log = tmp_path / "terraform.log"
     env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOME=str(home), STUB_FP=fp,
-               STUB_LOG=str(log), STUB_DIR=str(stub), KIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
+               STUB_LOG=str(log), STUB_DIR=str(stub), HOSTKIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
                HOSTKIT_HOME=str(HOME))
 
     def run(*args, env_extra=None, at=None):
@@ -391,10 +391,10 @@ def test_run_refuses_a_dev_build_for_operations_that_change_a_server(tmp_path, m
 
 
 def manifest_version(tmp_path, env):
-    """Evaluates the deploy role's `kit manifest` version argument the way the
+    """Evaluates the deploy role's `hostkit manifest` version argument the way the
     deploy does, with playbook_dir beside a VERSION file."""
     import yaml
-    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "kit" / "tasks" / "deploy.yml").read_text())
+    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "hostkit" / "tasks" / "deploy.yml").read_text())
     task = next(t for t in tasks if t.get("name", "").startswith("Record what was deployed"))
     expr = task["ansible.builtin.command"]["argv"][2]
     (tmp_path / "ansible").mkdir(exist_ok=True)
@@ -484,7 +484,7 @@ def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
 
     def run(*args, subnet):
         return subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *args],
-                              env={**env, "KIT_EDGE_TEST_SUBNET": subnet}, capture_output=True, text=True)
+                              env={**env, "HOSTKIT_EDGE_TEST_SUBNET": subnet}, capture_output=True, text=True)
 
     r = run("render", str(folder), subnet="auto")
     assert r.returncode == 0, r.stdout[-2000:]
@@ -563,3 +563,14 @@ def test_state_from_before_the_folder_record_with_a_machine_must_be_adopted_expl
     (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")   # adopted
     run("--replace")
     assert "-replace=digitalocean_droplet.server" in log.read_text()
+
+
+def test_an_old_kit_settings_key_is_refused_with_the_rename_to_make(tmp_path):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    settings = folder / "host_vars" / "my-server.yml"
+    settings.write_text(settings.read_text().replace("\nhostkit:\n", "\nkit:\n"))
+    r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", "render", str(folder)],
+                       env=cli.child_env(__version__), capture_output=True, text=True)
+    assert r.returncode != 0
+    assert "still use the key `kit:`: rename it to `hostkit:`" in r.stdout

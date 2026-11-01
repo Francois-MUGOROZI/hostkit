@@ -1,0 +1,15 @@
+# Rendered by Ansible (roles/backup).
+[Unit]
+Description=Hourly copy of the logs off the server (restic, tag hostkit-logs)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostkit-logs
+CacheDirectory=hostkit-backup
+Environment=RESTIC_CACHE_DIR=/var/cache/hostkit-backup
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=512M
+TimeoutStartSec=2h
