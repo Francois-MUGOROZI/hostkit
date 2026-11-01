@@ -5,15 +5,15 @@
   ceiling (default `512m`, others per service in `app.yml`) and no swap.
   App services run read-only, with `/tmp` and `writable:` paths in memory.
   The deploy has steps the list below leaves out: networks, folders and
-  volumes first, and `kit lifecycle` (paused, emptied or removed apps)
-  before `kit provision`; the apps and the edge then start in one `kit up`.
+  volumes first, and `hostkit lifecycle` (paused, emptied or removed apps)
+  before `hostkit provision`; the apps and the edge then start in one `hostkit up`.
 - **Date:** 2026-10-26
 - **Context owner:** François
 - **Supersedes:** hand-written nginx and Caddy files, per-app compose files
   and a hand-kept network list (see [ADR 0001](0001-nginx-dynamic-upstream-resolution.md))
 - **Affected components:** `defaults.yml`, hostkit's Ansible playbooks
-  (`render`, `deploy`, `roles/kit`, `filter_plugins/kit.py`), the server-side
-  `kit` command, `<server-folder>/{apps,rendered}/`, every stack on the
+  (`render`, `deploy`, `roles/hostkit`, `filter_plugins/hostkit.py`), the server-side
+  `hostkit` command, `<server-folder>/{apps,rendered}/`, every stack on the
   server (`/root/stacks/`)
 
 ## Problem
@@ -35,7 +35,7 @@ read.
 
 **One source per fact.**
 - `defaults.yml` holds every platform default.
-- A server's `kit:` settings change single keys of those defaults.
+- A server's `hostkit:` settings change single keys of those defaults.
 - Each app is `<server-folder>/apps/<app>/app.yml` (domains → services,
   security exceptions, needs) plus its own `compose.yml` (containers,
   volumes, env files, ports via `expose:`).
@@ -45,7 +45,7 @@ read.
   - one plain nginx file per app, with literal header values;
   - the allowlist;
   - the services and edge stacks;
-  - each app's `kit.yml` overlay, which adds networks, hardening and logging
+  - each app's `hostkit.yml` overlay, which adds networks, hardening and logging
     without editing its compose;
   - backup lists, log rotation and the stack order.
 - The files are committed, so a pull request shows the real nginx and
@@ -66,7 +66,7 @@ by name, and the render prints each relaxation:
 `rendered/`. It validates nginx in a throwaway container before reloading it.
 It starts stacks in order:
 1. the shared services;
-2. `kit provision`: creates missing databases, users and buckets, takes an
+2. `hostkit provision`: creates missing databases, users and buckets, takes an
    existing password from the app's env file, never rewrites a line, and
    checks every credential;
 3. the apps;
@@ -75,7 +75,7 @@ It starts stacks in order:
 On the server each stack is `/root/stacks/<name>/` with a `.env`, so plain
 `docker compose` works there.
 
-**Drift.** `kit drift` runs daily and emails any difference:
+**Drift.** `hostkit drift` runs daily and emails any difference:
 - files changed since the deploy;
 - containers that no longer match their files;
 - env names that differ from the examples;
@@ -126,7 +126,7 @@ The few other differences were fixes:
 - Ansible and Docker are needed on the operator's machine to render. CI does
   the same.
 - Generated files are duplicated in git. CI keeps them exact.
-- Project, container and volume names from before the kit are kept through
+- Project, container and volume names from before hostkit are kept through
   the server's settings (`edge.project`, `container_names`, volume names), so
   no data moved and no container changed identity.
 - Memory ceilings need measuring: size each at about twice a service's peak

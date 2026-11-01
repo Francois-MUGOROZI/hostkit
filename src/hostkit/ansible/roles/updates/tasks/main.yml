@@ -9,7 +9,7 @@
 - name: No daily automatic upgrades
   ansible.builtin.copy:
     content: |
-      // Managed by Ansible (roles/updates): updates install in the monthly window (kit-update).
+      // Managed by Ansible (roles/updates): updates install in the monthly window (hostkit-update).
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "0";
     dest: /etc/apt/apt.conf.d/20auto-upgrades
@@ -19,8 +19,8 @@
 
 - name: Update script
   ansible.builtin.copy:
-    src: kit-update.sh
-    dest: /usr/local/sbin/kit-update
+    src: hostkit-update.sh
+    dest: /usr/local/sbin/hostkit-update
     owner: root
     group: root
     mode: "0755"
@@ -28,7 +28,7 @@
 - name: Its settings
   ansible.builtin.copy:
     content: "# Managed by Ansible (roles/updates).\nREBOOT={{ updates_reboot | bool | lower }}\n"
-    dest: /etc/kit-update.conf
+    dest: /etc/hostkit-update.conf
     owner: root
     group: root
     mode: "0644"
@@ -40,7 +40,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [kit-update.service, kit-update.timer, kit-update-after-boot.service, kit-update-after-boot.timer]
+  loop: [hostkit-update.service, hostkit-update.timer, hostkit-update-after-boot.service, hostkit-update-after-boot.timer]
   notify: Reload systemd
 
 - name: Flush handlers (units must be known before enabling)
@@ -48,13 +48,13 @@
 
 - name: Monthly window
   ansible.builtin.systemd_service:
-    name: kit-update.timer
+    name: hostkit-update.timer
     enabled: "{{ updates_enabled }}"
     state: "{{ 'started' if updates_enabled else 'stopped' }}"
   when: not ansible_check_mode
 
 - name: Report after an update reboot
   ansible.builtin.systemd_service:
-    name: kit-update-after-boot.timer
+    name: hostkit-update-after-boot.timer
     enabled: true
   when: not ansible_check_mode

@@ -9,10 +9,10 @@ Every app on a server is a folder under `<server-folder>/apps/<app>/` (the serve
 | `*.example` | The names (never values) of each env file the app reads on the server. |
 | other files | Shipped next to `compose.yml` on the server: only the folder's top-level regular files (no subfolders, no dotfiles; `app.yml`, `README.md` and `*.example` stay behind). A container gets one through Compose `configs:` (`file: ./files-site.conf`): a bind mount of it is outside `${APP_DIR}`, which the mounts guardrail refuses. |
 
-From these and hostkit's `defaults.yml` (`hostkit path` shows where it is installed) the kit renders everything else:
+From these and hostkit's `defaults.yml` (`hostkit path` shows where it is installed) hostkit renders everything else:
 - the app's nginx file;
 - the certificate allowlist;
-- `kit.yml`, which adds networks, hardening and logging to the app's
+- `hostkit.yml`, which adds networks, hardening and logging to the app's
   containers without editing `compose.yml`;
 - the backup lists;
 - the uptime-check list.
@@ -23,13 +23,13 @@ change `app.yml` or `compose.yml`, render, review the diff, and deploy:
 ```bash
 hostkit render <server-folder>              # writes rendered/, local only
 git diff <server-folder>/rendered           # the exact nginx/Compose change
-hostkit deploy <server-folder>              # [-e kit_stacks=<app>]
+hostkit deploy <server-folder>              # [-e hostkit_stacks=<app>]
 ```
 
-- `-e kit_stacks=<app>` only limits which stacks `kit up` starts. The files,
-  the nginx and Caddy reload, `kit lifecycle` and `kit provision` still run
+- `-e hostkit_stacks=<app>` only limits which stacks `hostkit up` starts. The files,
+  the nginx and Caddy reload, `hostkit lifecycle` and `hostkit provision` still run
   for the whole server.
-- Keys the kit does not know, misspelt ones included, are ignored without an
+- Keys hostkit does not know, misspelt ones included, are ignored without an
   error. Check that the rendered diff shows the change.
 
 `hostkit validate <server-folder>` re-renders and fails if `rendered/` was not committed with
@@ -78,7 +78,7 @@ needs:                             # shared engines and object storage
     bucket: shop
     env: [{file: .env.api, access_key: S3_ACCESS_KEY_ID, secret_key: S3_SECRET_ACCESS_KEY}]
 
-container:                         # changes to what kit.yml adds
+container:                         # changes to what hostkit.yml adds
   mem_limit: 768m                  # every service of the app (default 512m)
   services:                        # one service; wins over the app's
     shop-api: {mem_limit: 1g}
@@ -116,7 +116,7 @@ apart. DNS can point at the server after the deploy
 ([edge.md](edge.md#a-new-domain)). A hostname belongs to one site of one
 app: the render refuses a second. On a server with `edge.tls: certs`, a new
 host also needs a certificate entry covering it in the server's
-`kit.edge.certs` ([edge.md](edge.md#certs)); the render says which site lacks
+`hostkit.edge.certs` ([edge.md](edge.md#certs)); the render says which site lacks
 one.
 
 ### `security`
@@ -157,13 +157,13 @@ An app or a site changes single keys:
 - the Compose rules below marked with their name.
 
 The server can relax one guardrail for one app, by name, in its host_vars
-(`kit.relax: {<app>: [<guardrail>]}`). Each relaxation is a warning: the
-render prints it, and it is listed under `kit_warnings` in
+(`hostkit.relax: {<app>: [<guardrail>]}`). Each relaxation is a warning: the
+render prints it, and it is listed under `hostkit_warnings` in
 `rendered/model.yml`, so it shows in the pull request's diff.
 
 ### `needs`
 
-On deploy, `kit provision` makes sure each need exists on the shared engine:
+On deploy, `hostkit provision` makes sure each need exists on the shared engine:
 
 | Engine | Created when missing | Credentials (`env`) |
 |---|---|---|
@@ -187,18 +187,18 @@ nothing else can reach it.
 
 **Checks.**
 - The render refuses a need for an engine the server does not run
-  (`kit.services.enabled`), and a `services` entry that is not in
+  (`hostkit.services.enabled`), and a `services` entry that is not in
   `compose.yml`.
 - `database`, `user` and `bucket` are 1 to 64 letters, digits, `_` or `-`.
-  `kit provision` refuses other names.
+  `hostkit provision` refuses other names.
 - For `mssql` and `postgres`, a URL or connection string that names another
   user or database than `app.yml` is reported as a problem. Any problem
-  makes `kit provision` fail, and the deploy stops there, before the apps
+  makes `hostkit provision` fail, and the deploy stops there, before the apps
   start.
 
 ### `compose.yml` rules
 
-The kit reads the app's compose as Compose resolves it. It refuses an app
+hostkit reads the app's compose as Compose resolves it. It refuses an app
 that:
 - publishes ports (`no-published-ports`; nginx reaches the app over the
   apps network);
@@ -207,7 +207,7 @@ that:
 - mounts the Docker socket (`no-docker-socket`), or anything outside
   `${APP_DIR}` (`mounts-in-app-dir`);
 - uses an env file outside `${APP_DIR}`;
-- declares an external network (the kit adds the shared ones), or joins a
+- declares an external network (hostkit adds the shared ones), or joins a
   network it does not declare;
 - declares a `name:` other than its `project`, or has the same `project` as
   another app.
@@ -219,7 +219,7 @@ It warns about:
 A container that does not run as root can only write to a folder it owns.
 Docker creates a missing bind folder as root. List such folders under
 `folders:` with the uid:gid the image runs as (`docker exec <c> id`). The
-deploy (`kit folders`) creates them and sets the owner and mode before
+deploy (`hostkit folders`) creates them and sets the owner and mode before
 anything starts, and the daily drift check reports a folder whose owner or
 mode changed. `recursive: true` also re-owns the files already inside.
 
@@ -227,7 +227,7 @@ The port nginx uses is the service's `expose:`. A folder shared by several
 services is listed in each of them with its own mode (`:ro` where it is only
 read).
 
-### What `kit.yml` adds to every service
+### What `hostkit.yml` adds to every service
 
 `restart: unless-stopped`, `init`, `cap_drop: [ALL]`, `no-new-privileges`, a
 pids limit, the `journald` log driver (the system journal: 90 days, 4 GB
@@ -248,13 +248,13 @@ capabilities and keeps the rest; `hardening: false` drops all of it
 is a limit, not an allocation: nothing is used until the app needs it. Size
 it at about twice the service's measured peak (`docker stats`, Netdata).
 - Netdata emails at 80 % of the ceiling. At the ceiling the container is
-  killed and Docker restarts it; `kit-restarts` then emails which one, how
+  killed and Docker restarts it; `hostkit-restarts` then emails which one, how
   often and why.
 - Apps get no swap (`swap: false`): a leaking app is restarted cleanly
   instead of slowing the server down.
 - .NET and Node 20+ size their heap from the ceiling by themselves. Node 18
   sizes it from the whole server, so it piles up garbage until it is killed:
-  set `node_heap: true` and the kit adds
+  set `node_heap: true` and hostkit adds
   `NODE_OPTIONS=--max-old-space-size` at 75 % of the ceiling. That replaces
   any `NODE_OPTIONS` from the app's env file.
 
@@ -289,7 +289,7 @@ capabilities, no root and the egress block cover that.
 its build is served by a small static server that mounts the build
 read-only (`volumes: - type: image`, `image: {subpath: app/build}`), as
 a `shop-dashboard` service would. Compose does not recreate a service when an image it
-mounts changes; `kit up` pulls such images like the service's own and puts
+mounts changes; `hostkit up` pulls such images like the service's own and puts
 their IDs in a label, so a newer one does.
 
 The shared engines, MinIO, Caddy and nginx are the core. The engines have
@@ -320,11 +320,11 @@ sites:
     routes: {/: {service: shop-web}}
 ```
 
-Render fetches the repository at `ref` into `kit_sources_dir` (by default
-`~/.cache/kit/sources/<host>` on your machine) and merges this file over the
+Render fetches the repository at `ref` into `hostkit_sources_dir` (by default
+`~/.cache/hostkit/sources/<host>` on your machine) and merges this file over the
 repository's `app.yml`; the server's file wins key by key. It keeps a copy of
 the folder in `rendered/stacks/<app>/source/`, with `source.lock`. Deploy
-ships that copy. `hostkit validate` renders from it (`-e kit_sources_offline=true`), since
+ships that copy. `hostkit validate` renders from it (`-e hostkit_sources_offline=true`), since
 CI often cannot read the app's repository; a render on your machine can do the
 same. Updating the app's deployment is a one-line change of `ref`, reviewed
 like any other. The env-file examples stay in the server's `apps/<app>/`.
@@ -332,23 +332,23 @@ like any other. The env-file examples stay in the server's `apps/<app>/`.
 ## Apps without a domain
 
 Workers and internal services are services with no route. They get the same
-`kit.yml` (hardening, limits, logs, networks from `needs`), and their
+`hostkit.yml` (hardening, limits, logs, networks from `needs`), and their
 healthcheck raises Netdata's container alerts.
 
 ## On the server
 
 ```
 <root>/apps/<app>/        env files and data folders (never in git)
-<root>/stacks/<app>/      compose.yml, kit.yml, .env (project, files, APP_DIR), needs.json
+<root>/stacks/<app>/      compose.yml, hostkit.yml, .env (project, files, APP_DIR), needs.json
 ```
 
 `cd <root>/stacks/<app> && docker compose ps|logs -f` works as usual: the
 `.env` there names the project and both compose files. Start an app with
-`kit up <app>`, not `docker compose up -d`. Plain Compose ignores the app's
-`state` (it starts a paused or down app), and leaves the `KIT_IMAGES_*`
+`hostkit up <app>`, not `docker compose up -d`. Plain Compose ignores the app's
+`state` (it starts a paused or down app), and leaves the `HOSTKIT_IMAGES_*`
 variables unset: a service that mounts an image gets an empty
-`kit.mounted-images` label. The `kit` command on the server (`kit status`,
-`kit up <app>`, `kit provision --check`, `kit drift`) is described in
+`hostkit.mounted-images` label. The `hostkit` command on the server (`hostkit status`,
+`hostkit up <app>`, `hostkit provision --check`, `hostkit drift`) is described in
 [the Ansible reference](../src/hostkit/ansible/README.md#apps-and-the-edge-roleskit).
 
 nginx keeps one access log and one error log per app,
@@ -371,9 +371,9 @@ Set in the repository and applied by the deploy, like everything else:
 - Default `state: running`.
 - **Deleting data needs the app's name.** A deploy that would empty or destroy
   an app refuses, before installing anything, until it is run with
-  `-e kit_confirm_remove=<app>[,<app>]`.
+  `-e hostkit_confirm_remove=<app>[,<app>]`.
 - A final backup comes first: every database dump plus the app's folders and
-  volumes, tagged `kit-final` and `app:<app>` and kept 180 days
+  volumes, tagged `hostkit-final` and `app:<app>` and kept 180 days
   (`backup_final_keep_days`) whatever the nightly retention. The nightly
   backups hold the app's data for their own retention too.
 - Redis: every app shares one Redis database, so its keys are left.

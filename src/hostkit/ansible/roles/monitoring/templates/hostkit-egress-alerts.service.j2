@@ -1,0 +1,8 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Email when a container tried an outbound connection the allowlist refuses
+
+[Service]
+Type=oneshot
+Environment=THROTTLE={{ (monitoring_egress_alert_throttle_hours | int) * 3600 }}
+ExecStart=/usr/local/sbin/hostkit-egress-alerts

@@ -1,10 +1,10 @@
 # ADR 0003 — Off-box encrypted backups with restic over S3
 
 - **Status:** Accepted
-- **Update:** later versions added hourly `kit-logs` snapshots of the logs
-  to the same repository, and `kit-final` backups taken before an app's data
-  is deleted, kept 180 days. Restore from `--tag kit-backup`: `latest` alone
-  may now be a `kit-logs` snapshot.
+- **Update:** later versions added hourly `hostkit-logs` snapshots of the logs
+  to the same repository, and `hostkit-final` backups taken before an app's data
+  is deleted, kept 180 days. Restore from `--tag hostkit-backup`: `latest` alone
+  may now be a `hostkit-logs` snapshot.
 - **Date:** 2026-10-21
 - **Context owner:** François
 - **Amends:** [ADR 0002](0002-shared-engines.md) (its backup/restore consequence)
@@ -40,7 +40,7 @@ must not be able to erase the backup history.
   label; credentials are read inside each container, never on a command line.
 - Images no registry serves any more can be carried in the backup
   (`backup_saved_images`).
-- A full rebuild (`hostkit restore-server fetch|start`) is part of the kit and
+- A full rebuild (`hostkit restore-server fetch|start`) is part of hostkit and
   was proven on throwaway servers before it was relied on.
 
 ## Options considered

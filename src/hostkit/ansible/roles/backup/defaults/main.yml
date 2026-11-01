@@ -12,8 +12,8 @@ backup_env_file: "{{ backup_root_dir }}/infra/backup.env"
 backup_password_file: "{{ backup_root_dir }}/infra/backup.restic-password"
 
 # Compose service names of the shared engines on this server; empty = skip.
-# Servers set up with the kit get these (and backup_volumes) from
-# inventories/<server>/rendered/model.yml, read by host.yml.
+# Servers set up with hostkit get these (and backup_volumes) from
+# <server-folder>/rendered/model.yml, read by host.yml.
 backup_engines:
   mssql: ""
   mongo: ""
@@ -45,24 +45,24 @@ backup_check_weekday: 7
 # year, ~1/12 of the repository downloaded per month). 0 = structure only.
 backup_check_read_parts: 12
 
-backup_staging_dir: /var/lib/kit-backup/staging
-backup_state_dir: /var/lib/kit-backup
+backup_staging_dir: /var/lib/hostkit-backup/staging
+backup_state_dir: /var/lib/hostkit-backup
 
 # Email when the repository holds more than this many GB (0 = never): a
 # warning well before the storage's free allowance (Backblaze B2: 10 GB) ends.
 backup_storage_alert_gb: 8
 
-# The last backup of an app taken before `kit lifecycle` empties (state down)
+# The last backup of an app taken before `hostkit lifecycle` empties (state down)
 # or destroys it: kept this many days, then forgotten.
 backup_final_keep_days: 180
 
-# Logs, kept for analysis and never restored (platform/ops/logs.sh): every
+# Logs, kept for analysis and never restored (ops/logs.sh): every
 # hour the journal's new lines as text into backup_logs_dir/journal, then that
 # folder and backup_logs_paths go to the same repository as snapshots tagged
-# kit-logs. Uploading is free; storage grows with the logs' size, not with
+# hostkit-logs. Uploading is free; storage grows with the logs' size, not with
 # how often they are sent. Off with backup_timer_enabled (rehearsal copies).
 backup_logs: true
-backup_logs_dir: /var/log/kit
+backup_logs_dir: /var/log/hostkit
 backup_logs_paths: [/var/log/nginx]
 backup_logs_schedule: "*-*-* *:05:00"
 # Days kept on the server; the repository keeps 24 hourly, 7 daily, 4 weekly

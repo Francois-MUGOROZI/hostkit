@@ -114,9 +114,9 @@
       loop:
         - { src: netdata.conf.j2, dest: netdata.conf }
         - { src: health_alarm_notify.conf.j2, dest: health_alarm_notify.conf }
-        - { src: kit-alerts.conf.j2, dest: health.d/kit-alerts.conf }
+        - { src: hostkit-alerts.conf.j2, dest: health.d/hostkit-alerts.conf }
         - { src: filecheck.conf.j2, dest: go.d/filecheck.conf, age_check: true }
-        - { src: kit-backup-age.conf.j2, dest: health.d/kit-backup-age.conf, age_check: true }
+        - { src: hostkit-backup-age.conf.j2, dest: health.d/hostkit-backup-age.conf, age_check: true }
       loop_control:
         label: "{{ item.dest }}"
       when: not (item.age_check | default(false)) or monitoring_age_checks
@@ -126,7 +126,7 @@
       ansible.builtin.file:
         path: "/etc/netdata/{{ item }}"
         state: absent
-      loop: [go.d/filecheck.conf, health.d/kit-backup-age.conf]
+      loop: [go.d/filecheck.conf, health.d/hostkit-backup-age.conf]
       when: not monitoring_age_checks
       notify: Restart Netdata
 
@@ -163,7 +163,7 @@
     # Restarts Netdata when it changes (no container is touched).
     - name: Netdata is core under memory pressure
       ansible.builtin.copy:
-        dest: /etc/systemd/system/netdata.service.d/kit-core.conf
+        dest: /etc/systemd/system/netdata.service.d/hostkit-core.conf
         mode: "0644"
         content: |
           # Managed by Ansible (roles/monitoring): alerts must still go out when
@@ -209,26 +209,26 @@
 
 - name: Create the alert config directory
   ansible.builtin.file:
-    path: /etc/kit-monitoring
+    path: /etc/hostkit-monitoring
     state: directory
     mode: "0755"
 
 - name: Write the alert settings
   ansible.builtin.template:
     src: alert.conf.j2
-    dest: /etc/kit-monitoring/alert.conf
+    dest: /etc/hostkit-monitoring/alert.conf
     mode: "0644"
 
 - name: Install the alert sender
   ansible.builtin.copy:
-    src: kit-alert.sh
-    dest: /usr/local/sbin/kit-alert
+    src: hostkit-alert.sh
+    dest: /usr/local/sbin/hostkit-alert
     mode: "0755"
 
 - name: Install the failure-report unit
   ansible.builtin.template:
-    src: kit-alert@.service.j2
-    dest: /etc/systemd/system/kit-alert@.service
+    src: hostkit-alert@.service.j2
+    dest: /etc/systemd/system/hostkit-alert@.service
     mode: "0644"
   notify: Reload systemd
 
@@ -236,8 +236,8 @@
 
 - name: Install the restart check
   ansible.builtin.copy:
-    src: kit-restarts.sh
-    dest: /usr/local/sbin/kit-restarts
+    src: hostkit-restarts.sh
+    dest: /usr/local/sbin/hostkit-restarts
     mode: "0755"
 
 - name: Its units
@@ -245,12 +245,12 @@
     src: "{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
     mode: "0644"
-  loop: [kit-restarts.service, kit-restarts.timer]
+  loop: [hostkit-restarts.service, hostkit-restarts.timer]
   register: monitoring_restart_units
 
 - name: Check every few minutes
   ansible.builtin.systemd_service:
-    name: kit-restarts.timer
+    name: hostkit-restarts.timer
     enabled: "{{ monitoring_restart_alerts }}"
     state: "{{ 'started' if monitoring_restart_alerts else 'stopped' }}"
     daemon_reload: "{{ monitoring_restart_units.changed }}"
@@ -260,8 +260,8 @@
 
 - name: Install the egress check
   ansible.builtin.copy:
-    src: kit-egress-alerts.sh
-    dest: /usr/local/sbin/kit-egress-alerts
+    src: hostkit-egress-alerts.sh
+    dest: /usr/local/sbin/hostkit-egress-alerts
     mode: "0755"
 
 - name: Its units (egress)
@@ -269,12 +269,12 @@
     src: "{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
     mode: "0644"
-  loop: [kit-egress-alerts.service, kit-egress-alerts.timer]
+  loop: [hostkit-egress-alerts.service, hostkit-egress-alerts.timer]
   register: monitoring_egress_units
 
 - name: Check for refused outbound connections every few minutes
   ansible.builtin.systemd_service:
-    name: kit-egress-alerts.timer
+    name: hostkit-egress-alerts.timer
     enabled: "{{ monitoring_egress_alerts | bool }}"
     state: "{{ 'started' if monitoring_egress_alerts | bool else 'stopped' }}"
     daemon_reload: "{{ monitoring_egress_units.changed }}"
@@ -282,25 +282,25 @@
 
 - name: Create the backup unit's drop-in directory
   ansible.builtin.file:
-    path: /etc/systemd/system/kit-backup.service.d
+    path: /etc/systemd/system/hostkit-backup.service.d
     state: directory
     mode: "0755"
   when: monitoring_backup_alert_on_failure
 
 - name: Email when a backup run fails
   ansible.builtin.copy:
-    dest: /etc/systemd/system/kit-backup.service.d/alert.conf
+    dest: /etc/systemd/system/hostkit-backup.service.d/alert.conf
     mode: "0644"
     content: |
       # Managed by Ansible (roles/monitoring).
       [Unit]
-      OnFailure=kit-alert@%n.service
+      OnFailure=hostkit-alert@%n.service
   when: monitoring_backup_alert_on_failure
   notify: Reload systemd
 
 - name: No backup failure email
   ansible.builtin.file:
-    path: /etc/systemd/system/kit-backup.service.d/alert.conf
+    path: /etc/systemd/system/hostkit-backup.service.d/alert.conf
     state: absent
   when: not monitoring_backup_alert_on_failure
   notify: Reload systemd

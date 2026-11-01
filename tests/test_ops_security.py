@@ -1,4 +1,4 @@
-"""Unit tests for ops/security.py, the server's `kit-security` checks
+"""Unit tests for ops/security.py, the server's `hostkit-security` checks
 (the rules and bookkeeping; the checks themselves run against /proc, Docker
 and journald on a server).
 
@@ -106,7 +106,7 @@ def test_image_owner_and_repository():
     assert sec.repository("registry:5000/app@sha256:ab") == "registry:5000/app"
 
 
-def test_access_logs_in_the_kit_format_any_rotation(tmp_path):
+def test_access_logs_in_the_edge_format_any_rotation(tmp_path):
     line = ('{t} bazaar.example 8.217.145.188 "GET /.env HTTP/1.1" 403 0 rt=0.000 uct=- urt=- ua="-" us=- '
             'rid=e3 "-" "curl"\n')
     now = dt.datetime.now(dt.timezone.utc)
@@ -121,7 +121,7 @@ def test_access_logs_in_the_kit_format_any_rotation(tmp_path):
 
 
 def test_refused_outbound_connections_in_the_kernel_log():
-    m = sec.EGRESS.search("kit-egress[enforce] IN=br-1 OUT=eth0 SRC=172.20.0.5 DST=185.177.72.3 LEN=60 "
+    m = sec.EGRESS.search("hostkit-egress[enforce] IN=br-1 OUT=eth0 SRC=172.20.0.5 DST=185.177.72.3 LEN=60 "
                           "TOS=0x00 PROTO=TCP SPT=40000 DPT=20026 WINDOW=64240 SYN URGP=0")
     assert m.groups() == ("enforce", "172.20.0.5", "185.177.72.3", "TCP", "20026")
 
@@ -130,7 +130,7 @@ def test_the_image_email_stays_readable_with_hundreds_of_flaws():
     ref = "node:20-bookworm"
     flaws = [("Critical" if i < 3 else "High", f"CVE-{i}", "pkg", "1", "2") for i in range(15)]
     new = [{"key": f"k{i}", "app": "heavy", "ref": ref, "flaw": f} for i, f in enumerate(flaws)]
-    body = sec.images_body({"REPORT_DIR": "/var/log/kit/security"}, {"heavy": [(ref, flaws)]}, new, False)
+    body = sec.images_body({"REPORT_DIR": "/var/log/hostkit/security"}, {"heavy": [(ref, flaws)]}, new, False)
     assert "  heavy: node:20-bookworm (from Docker Hub): 3 / 12" in body
     assert body.count("CVE-") == 10 and "… and 5 more in node:20-bookworm" in body
     assert sec.images_subject(new, False) == "security: new image flaws that have a fix (3 Critical, 12 High)"

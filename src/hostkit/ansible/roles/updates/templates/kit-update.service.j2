@@ -1,9 +1,0 @@
-# Managed by Ansible (roles/updates).
-[Unit]
-Description=Monthly security updates
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/kit-update window

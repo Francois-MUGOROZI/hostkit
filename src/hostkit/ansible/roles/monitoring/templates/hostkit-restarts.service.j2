@@ -1,0 +1,9 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Email when Docker restarted a container that stopped on its own
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=THROTTLE={{ (monitoring_restart_alert_throttle_minutes | int) * 60 }}
+ExecStart=/usr/local/sbin/hostkit-restarts

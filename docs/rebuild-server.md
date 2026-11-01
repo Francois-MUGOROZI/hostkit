@@ -39,7 +39,7 @@ usual. If the SSH address is not the one the domains point to, set
   copy; add `--ask-password` to check your password manager's copy). Run it
   whenever a key or the password changes.
 - On your machine: hostkit (it brings Ansible), ssh and ssh-copy-id, dig. For `--create
-  digitalocean`: Terraform, doctl, `KIT_DO_CONTEXT` (the doctl context, i.e.
+  digitalocean`: Terraform, doctl, `HOSTKIT_DO_CONTEXT` (the doctl context, i.e.
   the account billed) and Python 3 with PyYAML, which reads that context's
   token when `DIGITALOCEAN_TOKEN` is not set.
 
@@ -47,7 +47,7 @@ usual. If the SSH address is not the one the domains point to, set
 
 ```bash
 # A new droplet (DigitalOcean account = doctl context)
-KIT_DO_CONTEXT=<context> hostkit rebuild <server-folder> \
+HOSTKIT_DO_CONTEXT=<context> hostkit rebuild <server-folder> \
   --create digitalocean --size s-4vcpu-8gb --region fra1 --from-backup <old backup host>
 
 # Or a machine you already have (portal, handed over; typed password if it has no key)
@@ -61,11 +61,11 @@ the secrets file, or `--secrets-from` another server), then:
 1. takes the machine over (`hostkit bootstrap`);
 2. sets up the host (`hostkit host`), with backups off for now and without alerts
    and security checks, which need the mail settings from the backup;
-3. fetches the latest nightly backup (`kit-restore fetch`): files, every
+3. fetches the latest nightly backup (`hostkit-restore fetch`): files, every
    database with its logins, the volumes;
 4. sets up alerts and the security checks (`host.yml --tags
    monitoring,security`), then cuts the internet if `--isolate`;
-5. starts the stacks (`kit-restore start`);
+5. starts the stacks (`hostkit-restore start`);
 6. deploys the server folder's exact state (`hostkit deploy`);
 7. requests every site at the new address, without using DNS
    (`hostkit check-server`);
@@ -147,6 +147,6 @@ services:
   fails instead of reaching the real server;
 - it is destroyed afterwards: `terraform destroy` in `<server-folder>/.hostkit/terraform/`, or
   `hostkit test-server down <name>`. `test-server` sees only
-  droplets tagged `kit-ephemeral`, so create a copy with
-  `hostkit rebuild <server-folder> --create digitalocean --tag kit-ephemeral`; then
+  droplets tagged `hostkit-ephemeral`, so create a copy with
+  `hostkit rebuild <server-folder> --create digitalocean --tag hostkit-ephemeral`; then
   `hostkit test-server sweep` also finds a forgotten one.

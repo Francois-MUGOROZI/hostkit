@@ -1,0 +1,184 @@
+# Writes <server-folder>/rendered/ from `model` — every file the server's
+# platform part needs, committed so reviews show the real nginx/Caddy/Compose.
+- name: Start from an empty rendered folder (everything in it is generated)
+  ansible.builtin.file:
+    path: "{{ hostkit_out }}"
+    state: absent
+  delegate_to: localhost
+
+- name: Folders
+  ansible.builtin.file:
+    path: "{{ hostkit_out }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: >-
+    {{ ['config/edge/nginx/conf.d', 'config/edge/nginx/sites', 'config/edge/nginx/includes/filters']
+       + (['config/edge/caddy'] if hostkit_model.edge.tls == 'caddy' else [])
+       + ['config/services', 'logrotate', 'stacks/services', 'stacks/edge']
+       + (hostkit_model.apps | map('regex_replace', '^', 'stacks/') | list) }}
+  delegate_to: localhost
+
+- name: Static files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ hostkit_out }}/{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop:
+    - {src: nginx/mime.types, dest: config/edge/nginx/mime.types}
+    - {src: nginx/health.conf, dest: config/edge/nginx/conf.d/health.conf}
+    - {src: nginx/includes/filters/, dest: config/edge/nginx/includes/filters/}
+    - {src: services/stop-cleanly.sh, dest: config/services/stop-cleanly.sh, mode: "0755"}
+  delegate_to: localhost
+
+- name: Nginx and Caddy
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ hostkit_out }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {src: nginx/nginx.conf.j2, dest: config/edge/nginx/nginx.conf}
+    - {src: nginx/conf.d/default.conf.j2, dest: config/edge/nginx/conf.d/default.conf}
+    - {src: nginx/conf.d/allow.conf.j2, dest: config/edge/nginx/conf.d/allow.conf, caddy: true}
+    - {src: nginx/proxy.conf.j2, dest: config/edge/nginx/includes/proxy.conf}
+    - {src: caddy/Caddyfile.j2, dest: config/edge/caddy/Caddyfile, caddy: true}
+    - {src: logrotate.j2, dest: logrotate/hostkit-nginx}
+    - {src: stacks/networks.txt.j2, dest: stacks/networks.txt}
+    - {src: stacks/ORDER.j2, dest: stacks/ORDER}
+    - {src: model.yml.j2, dest: model.yml}
+    - {src: README.md.j2, dest: README.md}
+  # Caddy's files only when Caddy terminates TLS (edge.tls).
+  when: not item.caddy | default(false) or hostkit_model.edge.tls == 'caddy'
+  delegate_to: localhost
+
+- name: Certificate files the deploy copies into the edge (edge.tls certs)
+  ansible.builtin.copy:
+    content: >-
+      {{ {'source': hostkit_model.edge.certs_source,
+          'files': dict(hostkit_model.edge.certs | map(attribute='name') | map('regex_replace', '$', '.crt')
+                        | zip(hostkit_model.edge.certs | map(attribute='cert')))
+                   | combine(dict(hostkit_model.edge.certs | map(attribute='name') | map('regex_replace', '$', '.key')
+                                  | zip(hostkit_model.edge.certs | map(attribute='key'))))}
+         | to_nice_json(indent=2) }}
+    dest: "{{ hostkit_out }}/stacks/edge/certs.json"
+    mode: "0644"
+  when: hostkit_model.edge.tls == 'certs'
+  delegate_to: localhost
+
+- name: Request-rate tiers
+  ansible.builtin.template:
+    src: nginx/rate.conf.j2
+    dest: "{{ hostkit_out }}/config/edge/nginx/includes/rate-{{ tier }}.conf"
+    mode: "0644"
+  loop: "{{ hostkit_model.settings.edge.nginx.rate_tiers | dict2items }}"
+  vars:
+    tier: "{{ item.key }}"
+    t: "{{ item.value }}"
+  delegate_to: localhost
+
+- name: One nginx file per app
+  ansible.builtin.template:
+    src: nginx/sites/app.conf.j2
+    dest: "{{ hostkit_out }}/config/edge/nginx/sites/{{ app }}.conf"
+    mode: "0644"
+  loop: "{{ hostkit_model.apps | list }}"
+  loop_control:
+    loop_var: app
+  delegate_to: localhost
+
+- name: Shared stacks (services, edge)
+  ansible.builtin.template:
+    src: stacks/compose.yml.j2
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/compose.yml"
+    mode: "0644"
+  loop: [services, edge]
+  vars:
+    content: "{{ hostkit_model.compose[item] }}"
+    source: hostkit's defaults.yml + this server's hostkit settings
+  delegate_to: localhost
+
+- name: Each app's overlay (hostkit.yml, applied on top of its compose.yml)
+  ansible.builtin.template:
+    src: stacks/compose.yml.j2
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/hostkit.yml"
+    mode: "0644"
+  loop: "{{ hostkit_model.apps | list }}"
+  vars:
+    content: "{{ hostkit_model.apps[item].overlay }}"
+    source: "apps/{{ item }}/app.yml + platform defaults"
+  delegate_to: localhost
+
+- name: Each stack's .env (project, files, APP_DIR)
+  ansible.builtin.template:
+    src: stacks/stack.env.j2
+    dest: "{{ hostkit_out }}/stacks/{{ item.name }}/stack.env"
+    mode: "0644"
+  loop: >-
+    {{ [{'name': 'services', 'project': hostkit_model.services.project, 'files': ['compose.yml'],
+         'vars': {'APP_DIR': hostkit_model.services.env_dir}},
+        {'name': 'edge', 'project': hostkit_model.edge.project, 'files': ['compose.yml']}]
+       + hostkit_model.apps.values() | map('hostkit_stack_env') | list }}
+  vars:
+    dir: "{{ root_dir }}/stacks/{{ item.name }}"
+    project: "{{ item.project }}"
+    files: "{{ item.files }}"
+    env_vars: "{{ item.vars | default({}) }}"
+  delegate_to: localhost
+
+- name: Each app's needs (read by hostkit provision / hostkit drift; no secrets)
+  ansible.builtin.copy:
+    content: "{{ hostkit_model.apps[item].needs_json | to_nice_json(indent=2) }}\n"
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/needs.json"
+    mode: "0644"
+  loop: "{{ hostkit_model.apps | list }}"
+  delegate_to: localhost
+
+- name: Hostnames this server serves (hostkit drift checks env files against them)
+  ansible.builtin.copy:
+    content: "{{ (hostkit_model.allow.exact + hostkit_model.allow.regex) | join('\n') }}\n"
+    dest: "{{ hostkit_out }}/stacks/hosts.txt"
+    mode: "0644"
+  delegate_to: localhost
+
+- name: Outside apps' own files, as fetched (deployed from here; CI renders from them)
+  ansible.builtin.copy:
+    src: "{{ hostkit_app_src[item] }}/"
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/source/"
+    mode: "0644"
+    directory_mode: "0755"
+  loop: "{{ hostkit_model.apps | list | select('in', hostkit_apps | dict2items | selectattr('value.source', 'defined') | map(attribute='key') | list) | list }}"
+  delegate_to: localhost
+
+- name: Outside apps' pinned source
+  ansible.builtin.copy:
+    content: |
+      # Where rendered/stacks/{{ item }}/source/ came from.
+      git: {{ hostkit_apps[item].source.git }}
+      ref: {{ hostkit_apps[item].source.ref }}
+      path: {{ hostkit_apps[item].source.path | default('.') }}
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/source.lock"
+    mode: "0644"
+  loop: "{{ hostkit_model.apps | list | select('in', hostkit_apps | dict2items | selectattr('value.source', 'defined') | map(attribute='key') | list) | list }}"
+  delegate_to: localhost
+
+- name: The env files each stack reads (hostkit drift reports the others as unused)
+  ansible.builtin.copy:
+    content: "{{ (hostkit_model.services.env_files if item == 'services' else hostkit_model.apps[item].env_files) | join('\n') }}\n"
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/env-files.txt"
+    mode: "0644"
+  loop: "{{ ['services'] + hostkit_model.apps | list }}"
+  delegate_to: localhost
+
+- name: What the drift check does not report (hostkit.drift.ignore)
+  ansible.builtin.copy:
+    content: "{{ (hostkit_model.settings.drift.ignore | default([])) | join('\n') }}\n"
+    dest: "{{ hostkit_out }}/stacks/drift-ignore.txt"
+    mode: "0644"
+  delegate_to: localhost
+
+- name: Each app's folders with an owner/mode (hostkit folders applies them; hostkit drift checks them)
+  ansible.builtin.copy:
+    content: "{{ hostkit_model.apps[item].folders | to_nice_json(indent=2) }}\n"
+    dest: "{{ hostkit_out }}/stacks/{{ item }}/folders.json"
+    mode: "0644"
+  loop: "{{ hostkit_model.apps | list }}"
+  delegate_to: localhost

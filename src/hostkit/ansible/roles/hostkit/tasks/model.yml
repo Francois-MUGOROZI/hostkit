@@ -1,0 +1,158 @@
+# Builds `model` (filter_plugins/hostkit.py) for this host from the platform
+# defaults, the host's `hostkit:` settings and <server-folder>/apps/*/app.yml.
+# Runs on the operator's machine (and in CI): needs Docker for `compose config`.
+- name: The settings key is `hostkit:` (it was `kit:` before hostkit 0.3.0)
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s settings still use the key `kit:`: rename it to `hostkit:`
+      in the server folder's host_vars (hostkit 0.3.0 renamed it; the values stay the same).
+  when: kit is defined
+
+- name: Variables are `hostkit_*` (they were `kit_*` before hostkit 0.3.0)
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s settings still name {{ query('ansible.builtin.varnames', '^kit_') | join(', ') }}:
+      rename each to hostkit_… (hostkit 0.3.0 renamed them; the old names are ignored).
+  when: query('ansible.builtin.varnames', '^kit_') | length > 0
+- name: Load the platform defaults
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../defaults.yml"
+    name: hostkit_platform
+
+- name: Find the apps (a folder under apps/ with an app.yml)
+  ansible.builtin.find:
+    paths: "{{ inventory_dir }}/apps"
+    patterns: app.yml
+    recurse: true
+    depth: 2
+  register: hostkit_app_files
+  delegate_to: localhost
+  check_mode: false
+
+- name: Read every app's app.yml
+  ansible.builtin.set_fact:
+    hostkit_apps: "{{ hostkit_apps | default({}) | combine({item | dirname | basename: lookup('file', item) | from_yaml}) }}"
+  loop: "{{ hostkit_app_files.files | map(attribute='path') | sort }}"
+
+# An app with `source:` lives in its own repository: its app.yml and
+# compose.yml come from <source.path> at the pinned ref, and this server's
+# app.yml (domains, project, limits) is merged over that app.yml. render.yml
+# keeps a copy under rendered/stacks/<app>/source/, which CI and offline
+# renders read instead (hostkit_sources_offline=true).
+- name: Fetch apps that live in their own repository, at the pinned ref
+  ansible.builtin.git:
+    repo: "{{ item.value.source.git }}"
+    dest: "{{ hostkit_sources_dir }}/{{ item.key }}"
+    version: "{{ item.value.source.ref }}"
+    force: true
+  loop: "{{ hostkit_apps | dict2items | selectattr('value.source', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.key }} @ {{ item.value.source.ref }}"
+  register: hostkit_fetched
+  delegate_to: localhost
+  check_mode: false
+  when: not hostkit_sources_offline | bool
+
+- name: Where each app's compose.yml (and, for outside apps, base app.yml) is
+  ansible.builtin.set_fact:
+    hostkit_app_src: >-
+      {{ hostkit_app_src | default({}) | combine({item.key:
+         ((inventory_dir + '/rendered/stacks/' + item.key + '/source') if hostkit_sources_offline | bool
+          else (hostkit_sources_dir + '/' + item.key + '/' + (item.value.source.path | default('.'))))
+         if item.value.source is defined else (inventory_dir + '/apps/' + item.key)}) }}
+  loop: "{{ hostkit_apps | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Merge this server's app.yml over an outside app's own
+  ansible.builtin.set_fact:
+    hostkit_apps: >-
+      {{ hostkit_apps | combine({item.key:
+         (lookup('file', hostkit_app_src[item.key] + '/app.yml') | from_yaml)
+         | hostkit_merge(item.value | dict2items | rejectattr('key', 'equalto', 'source') | items2dict)
+         | combine({'source': item.value.source})}) }}
+  loop: "{{ hostkit_apps | dict2items | selectattr('value.source', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+# Compose 2.x insists that env files exist even with --no-env-resolution, and
+# they exist only on servers: resolve with APP_DIR pointing at a scratch folder
+# holding empty ones, then read the paths back as the server's.
+- name: Scratch APP_DIRs for resolving
+  ansible.builtin.tempfile:
+    state: directory
+  register: hostkit_resolve_dir
+  delegate_to: localhost
+  check_mode: false
+
+- name: Their folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: >-
+    {{ (hostkit_apps | list | map('regex_replace', '^', hostkit_resolve_dir.path + '/') | list)
+       + (hostkit_apps | list | map('hostkit_scratch_env_files', hostkit_app_src, hostkit_resolve_dir.path) | flatten
+          | map('dirname') | unique | list) }}
+  delegate_to: localhost
+  check_mode: false
+
+- name: Empty env files there (names from each compose file as written)
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ item }}"
+    mode: "0600"
+  loop: >-
+    {{ hostkit_apps | list | map('hostkit_scratch_env_files', hostkit_app_src, hostkit_resolve_dir.path) | flatten }}
+  delegate_to: localhost
+  check_mode: false
+
+- name: Resolve every app's compose file
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ hostkit_app_src[item] }}/compose.yml", config,
+           --format, json, --no-env-resolution, --no-path-resolution]
+  environment:
+    APP_DIR: "{{ hostkit_resolve_dir.path }}/{{ item }}"
+  loop: "{{ hostkit_apps | list }}"
+  register: hostkit_compose_out
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+
+- name: Remove the scratch APP_DIRs
+  ansible.builtin.file:
+    path: "{{ hostkit_resolve_dir.path }}"
+    state: absent
+  delegate_to: localhost
+  check_mode: false
+
+# Taken from the file as written, not from Compose's output: Compose versions
+# differ (2.x folds env files into `environment` and drops `env_file`).
+- name: Each compose file as resolved, plus its declared name and env files
+  ansible.builtin.set_fact:
+    hostkit_composes: >-
+      {{ hostkit_composes | default({}) | combine({item.item:
+         item.stdout | replace(hostkit_resolve_dir.path + '/' + item.item, root_dir + '/apps/' + item.item) | from_json
+         | combine({'x-hostkit-declared-name': hostkit_raw.name | default(''),
+                    'x-hostkit-env-files': dict(hostkit_raw.services | dict2items | map(attribute='key')
+                       | zip(hostkit_raw.services | dict2items | map(attribute='value')
+                             | map('hostkit_env_files', root_dir + '/apps/' + item.item)))})}) }}
+  loop: "{{ hostkit_compose_out.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    hostkit_raw: "{{ lookup('file', hostkit_app_src[item.item] + '/compose.yml') | from_yaml }}"
+
+- name: Build the model
+  ansible.builtin.set_fact:
+    hostkit_model: "{{ hostkit_platform | hostkit_model(hostkit | default({}), hostkit_apps, hostkit_composes, root_dir) }}"
+
+- name: Warnings
+  ansible.builtin.debug:
+    msg: "{{ hostkit_model.warnings }}"
+  when: hostkit_model.warnings | length > 0
+
+- name: Stop on errors
+  ansible.builtin.fail:
+    msg: "{{ hostkit_model.errors }}"
+  when: hostkit_model.errors | length > 0

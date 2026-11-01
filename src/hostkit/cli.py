@@ -22,7 +22,8 @@ SOURCE = os.environ.get("HOSTKIT_SOURCE", "git+ssh://git@github.com/Francois-MUG
 # scripts get their arguments unchanged, with the folder as `-i` where they
 # take one.
 PLAYBOOKS = {"render": "render.yml", "deploy": "deploy.yml", "host": "host.yml", "bootstrap": "bootstrap.yml"}
-FOLDER_SCRIPTS = {"rebuild": "ops/rebuild.sh", "operator-check": "ops/operator-check.sh"}
+FOLDER_SCRIPTS = {"rebuild": "ops/rebuild.sh", "operator-check": "ops/operator-check.sh",
+                  "backup-retag": "ops/backup-retag.sh"}
 SCRIPTS = {
     "test-server": "ops/test-server.sh",
     "restore-server": "ops/restore-server.sh",
@@ -33,7 +34,7 @@ SCRIPTS = {
 }
 # Operations that change a server: a version mismatch or a dev build stops
 # them. render and validate only warn.
-GUARDED = {"deploy", "host", "bootstrap", "rebuild"}
+GUARDED = {"deploy", "host", "bootstrap", "rebuild", "backup-retag"}
 # Operations that read the operator's secrets file.
 SECRETS_USERS = {"rebuild", "operator-check", "check-backup-access", "fetch-logs"}
 
@@ -41,12 +42,13 @@ USAGE = f"""usage: hostkit <operation> [arguments]
 
 Server folder operations (extra arguments go to ansible-playbook or the script):
   render <folder> [args]       write <folder>/rendered/ from the settings and apps
-  deploy <folder> [args]       ship the rendered state and start the stacks (--check --diff, -e kit_stacks=…)
+  deploy <folder> [args]       ship the rendered state and start the stacks (--check --diff, -e hostkit_stacks=…)
   host <folder> [args]         host setup roles (--tags backup, --check --diff)
   bootstrap <folder> [args]    take over a machine once (-e ansible_host=<ip> …)
   validate <folder>… [checks]  render, nginx, keepalive, compose, edge (edge --update records answers)
   rebuild <folder> [args]      machine to working server (--create digitalocean | --address <ip>, --fresh | --from-backup <host>)
   operator-check <folder>      is this machine ready to operate the server
+  backup-retag <folder> [--dry-run] [--back]   backup tags kit-* -> hostkit-* (once, after 0.3.0)
 
 Other operations (arguments as the script takes them, see --help of each):
   {" ".join(sorted(SCRIPTS))}

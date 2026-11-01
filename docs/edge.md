@@ -8,14 +8,14 @@ certificate files you supply, can take its place
 ([what terminates TLS](#what-terminates-tls)).
 
 Everything here is rendered from `defaults.yml`, the server's
-`kit:` settings and each `app.yml`. The result is committed in
+`hostkit:` settings and each `app.yml`. The result is committed in
 `<server-folder>/rendered/config/edge/`, so the real configuration can
 be read without the server. How to change an app's part is in
 [app-contract.md](app-contract.md).
 
 ## What terminates TLS
 
-`kit.edge.tls` in the server's settings chooses what sits in front of nginx.
+`hostkit.edge.tls` in the server's settings chooses what sits in front of nginx.
 nginx stays the router in every mode: sites, routes, headers, limits and logs
 do not change.
 
@@ -45,7 +45,7 @@ to say who the visitor is (`X-Forwarded-For`) and which scheme and port they
 used (`X-Forwarded-Proto`, `X-Forwarded-Port`). Nobody else is believed.
 
 ```yaml
-kit:
+hostkit:
   edge:
     trusted_proxies: [173.245.48.0/20, 2400:cb00::/32]   # e.g. a CDN's published ranges
 ```
@@ -71,7 +71,7 @@ kit:
   ```
 
   ```yaml
-  kit:
+  hostkit:
     edge: {tls: proxy, trusted_proxies: [172.23.0.250/32]}
   ```
 
@@ -85,7 +85,7 @@ kit:
 ### `proxy`
 
 ```yaml
-kit:
+hostkit:
   edge:
     tls: proxy
     trusted_proxies: [203.0.113.0/24]
@@ -101,7 +101,7 @@ certificate allowlist (`/caddy/ask`) is not rendered.
 ### `certs`
 
 ```yaml
-kit:
+hostkit:
   edge:
     tls: certs
     certs:
@@ -131,7 +131,7 @@ kit:
   (the previous set is kept in `certs.previous`) and nginx reloads.
 - **Replacing a certificate:** put the new files in place and run
   `hostkit deploy <server-folder>`.
-- **Expiry:** a daily check (`kit-security certs`) emails when a
+- **Expiry:** a daily check (`hostkit-security certs`) emails when a
   certificate expires within 21 days (`security_cert_warn_days`).
 - Port 80 answers each site with a 301 to HTTPS; an unknown name on 443 gets
   no certificate (the handshake is refused). HSTS is sent as in every mode.
@@ -316,7 +316,7 @@ values are server settings (`edge.nginx.rate_tiers`):
 
 | Where | Setting | Default |
 |---|---|---|
-| the server | `edge.nginx.client_max_body_size` (host_vars `kit:`) | `100M` |
+| the server | `edge.nginx.client_max_body_size` (host_vars `hostkit:`) | `100M` |
 | all of an app's sites | `site: {body_size: …}` in `app.yml` | the server's |
 | one site | `body_size:` on the site | the app's |
 
@@ -410,7 +410,7 @@ The base policy is `app.security.csp` in `defaults.yml`:
 - `upgrade-insecure-requests` and `block-all-mixed-content`.
 
 Six directives can be extended: `script-src`, `style-src`, `img-src`,
-`font-src`, `connect-src` and `frame-src`. To each the kit appends, in this
+`font-src`, `connect-src` and `frame-src`. To each hostkit appends, in this
 order, the app's `first_party` zones (`https://zone https://*.zone`), the
 source sets it uses, and its `extra` sources. An app adds exactly the
 origins it needs, for the app or one site; `csp.directives.<name>` replaces
@@ -479,7 +479,7 @@ Every site sends `Strict-Transport-Security: max-age=31536000;
 includeSubDomains`: browsers use only HTTPS for the domain and all its
 subdomains, for a year after their last visit.
 - It is a guardrail: an app cannot turn it off. Only the server can relax
-  it for one app (`kit.relax`).
+  it for one app (`hostkit.relax`).
 - `security.hsts.include_subdomains: false` drops `includeSubDomains`, per
   app or site.
 - `preload` is opt-in (`security.hsts.preload: true`), only when the
@@ -505,8 +505,8 @@ says whether the app answered.
 | 413 | `-` | a body over the site's [body size](#body-size) | error log: `client intended to send too large body` |
 | 429 | `-` | over the route's [rate tier](#request-rate), or too many concurrent requests from one address | error log: `limiting requests`, `limiting connections` |
 | 502, from Caddy | — (`444` in `access.log`) | a hostname nginx does not serve reached nginx, for example a `Host` other than the name the TLS connection was made for | the app's `hosts` |
-| 502 | `502` | nginx could not reach the app: container stopped or restarting, not listening on `0.0.0.0`, or the connection was closed under it | `kit status`; error log (`connect() failed (111: Connection refused)`); [binding](#listen-on-0000) |
-| 502, from Caddy | — (nothing logged) | nginx itself is down | `kit status` |
+| 502 | `502` | nginx could not reach the app: container stopped or restarting, not listening on `0.0.0.0`, or the connection was closed under it | `hostkit status`; error log (`connect() failed (111: Connection refused)`); [binding](#listen-on-0000) |
+| 502, from Caddy | — (nothing logged) | nginx itself is down | `hostkit status` |
 | 503 with `Retry-After: 3600` | `-` | the app is paused (`state: paused`) | its `app.yml` |
 | 504 | `504` | the app took more than 60 seconds | error log: `upstream timed out` |
 
@@ -528,7 +528,7 @@ app would receive. Its expected output is
 4. Still a certificate error: check that `<root>/stacks/hosts.txt` on the
    server lists the name, that DNS answers the server's address, and what
    Caddy says:
-   `docker logs $(docker ps -qf label=kit.role=tls-edge)`.
+   `docker logs $(docker ps -qf label=hostkit.role=tls-edge)`.
 
 ## Requirements on apps
 

@@ -1,0 +1,11 @@
+# Installed by the deploy playbook (roles/hostkit). Daily: what no longer matches
+# the deployed configuration. A difference makes the unit fail, and its
+# OnFailure= emails the report (roles/monitoring, hostkit-alert).
+[Unit]
+Description=Check the server against its deployed configuration
+After=docker.service
+OnFailure=hostkit-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostkit drift

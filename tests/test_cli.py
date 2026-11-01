@@ -35,7 +35,7 @@ def server(tmp_path, pin=None, extra=""):
 
 @pytest.mark.parametrize("op,playbook", sorted(cli.PLAYBOOKS.items()))
 def test_playbook_operations_pass_extra_arguments_through(op, playbook):
-    extra = ["--check", "--diff", "-e", "kit_stacks=shop,edge", "--tags", "backup"]
+    extra = ["--check", "--diff", "-e", "hostkit_stacks=shop,edge", "--tags", "backup"]
     assert cli.command(op, ["srv", *extra]) == [
         "ansible-playbook", "-i", "srv", str(HOME / "ansible" / playbook), *extra]
 
@@ -220,10 +220,12 @@ STUBS = {
         echo "$*" >> "$STUB_LOG"
         case "$*" in
           *"state list"*) [ -f "$STUB_DIR/has-machine" ] && echo digitalocean_droplet.server; exit 0 ;;
-          *"output -raw ip"*) echo 203.0.113.9; exit 0 ;;
+          *"output -raw ip"*) if [ -f "$STUB_DIR/no-address-yet" ]; then rm "$STUB_DIR/no-address-yet"; else echo 203.0.113.9; fi; exit 0 ;;
+          *"output -raw user"*) echo root; exit 0 ;;
+          *"output -raw port"*) echo 22; exit 0 ;;
           *"state show"*) printf '    name                 = "%s"\n' "$(cat "$STUB_DIR/machine-name" 2>/dev/null || echo srv)"; exit 0 ;;
           *-refresh-only*) [ -f "$STUB_DIR/deleted-elsewhere" ] && rm -f "$STUB_DIR/has-machine"; exit 0 ;;
-          *" apply "*) echo applied >> "$STUB_LOG"; exit 1 ;;
+          *" apply "*) echo applied >> "$STUB_LOG"; [ -f "$STUB_DIR/apply-works" ] && exit 0; exit 1 ;;
         esac
         exit 0
         '''),
@@ -250,7 +252,7 @@ def rebuild_env(tmp_path):
     folder = server(repo)
     log = tmp_path / "terraform.log"
     env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOME=str(home), STUB_FP=fp,
-               STUB_LOG=str(log), STUB_DIR=str(stub), KIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
+               STUB_LOG=str(log), STUB_DIR=str(stub), HOSTKIT_DO_CONTEXT="test", DIGITALOCEAN_TOKEN="t",
                HOSTKIT_HOME=str(HOME))
 
     def run(*args, env_extra=None, at=None):
@@ -391,10 +393,10 @@ def test_run_refuses_a_dev_build_for_operations_that_change_a_server(tmp_path, m
 
 
 def manifest_version(tmp_path, env):
-    """Evaluates the deploy role's `kit manifest` version argument the way the
+    """Evaluates the deploy role's `hostkit manifest` version argument the way the
     deploy does, with playbook_dir beside a VERSION file."""
     import yaml
-    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "kit" / "tasks" / "deploy.yml").read_text())
+    tasks = yaml.safe_load((HOME / "ansible" / "roles" / "hostkit" / "tasks" / "deploy.yml").read_text())
     task = next(t for t in tasks if t.get("name", "").startswith("Record what was deployed"))
     expr = task["ansible.builtin.command"]["argv"][2]
     (tmp_path / "ansible").mkdir(exist_ok=True)
@@ -484,7 +486,7 @@ def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
 
     def run(*args, subnet):
         return subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", *args],
-                              env={**env, "KIT_EDGE_TEST_SUBNET": subnet}, capture_output=True, text=True)
+                              env={**env, "HOSTKIT_EDGE_TEST_SUBNET": subnet}, capture_output=True, text=True)
 
     r = run("render", str(folder), subnet="auto")
     assert r.returncode == 0, r.stdout[-2000:]
@@ -563,3 +565,163 @@ def test_state_from_before_the_folder_record_with_a_machine_must_be_adopted_expl
     (folder / ".hostkit" / "terraform" / "folder").write_text(f"{folder.resolve()}\n")   # adopted
     run("--replace")
     assert "-replace=digitalocean_droplet.server" in log.read_text()
+
+
+def test_an_old_kit_settings_key_is_refused_with_the_rename_to_make(tmp_path):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    settings = folder / "host_vars" / "my-server.yml"
+    settings.write_text(settings.read_text().replace("\nhostkit:\n", "\nkit:\n"))
+    r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", "render", str(folder)],
+                       env=cli.child_env(__version__), capture_output=True, text=True)
+    assert r.returncode != 0
+    assert "still use the key `kit:`: rename it to `hostkit:`" in r.stdout
+
+
+RESTIC_STUB = r"""#!/bin/sh
+# A repository of counts per tag (STUB_DIR/<tag>); `tag` moves them, losing
+# one when STUB_DIR/lose exists.
+for a; do last=$a; done
+case "$1" in
+  snapshots) t=""; prev=""; for a; do [ "$prev" = --tag ] && t=$a; prev=$a; done
+             n=$(cat "$STUB_DIR/$t" 2>/dev/null || echo 0); python3 -c "import json; print(json.dumps([{}]*$n))" ;;
+  tag) old=""; new=""; prev=""; for a; do [ "$prev" = --tag ] && old=$a; [ "$prev" = --add ] && new=$a; prev=$a; done
+       o=$(cat "$STUB_DIR/$old" 2>/dev/null || echo 0); n=$(cat "$STUB_DIR/$new" 2>/dev/null || echo 0)
+       [ -e "$STUB_DIR/lose" ] && o=$((o - 1)); echo $((n + o)) > "$STUB_DIR/$new"; echo 0 > "$STUB_DIR/$old" ;;
+esac
+"""
+
+
+def retag_env(tmp_path, counts, lose=False):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "restic").write_text(RESTIC_STUB)
+    (stub / "restic").chmod(0o755)
+    for tag, n in counts.items():
+        (stub / tag).write_text(str(n))
+    if lose:
+        (stub / "lose").write_text("")
+    return dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", STUB_DIR=str(stub))
+
+
+def test_backup_retag_moves_every_tag_and_adds_up(tmp_path):
+    env = retag_env(tmp_path, {"kit-backup": 3, "hostkit-backup": 1, "kit-final": 1, "kit-logs": 2})
+    r = subprocess.run(["bash", str(HOME / "ops" / "backup-retag.sh"), "--here", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "after:  kit-backup=0 hostkit-backup=4" in r.stdout and "after:  kit-logs=0 hostkit-logs=2" in r.stdout
+
+
+def test_backup_retag_stops_when_counts_do_not_add_up(tmp_path):
+    env = retag_env(tmp_path, {"kit-backup": 3, "kit-final": 1}, lose=True)
+    r = subprocess.run(["bash", str(HOME / "ops" / "backup-retag.sh"), "--here", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "counts do not add up" in r.stderr
+    assert "final" not in r.stdout                         # stopped at the first tag
+
+
+def test_create_waits_for_the_machines_address(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (stub / "apply-works").write_text("")
+    (stub / "no-address-yet").write_text("")                     # the first answer has no address
+    (stub / "ssh").write_text("#!/bin/sh\nexit 0\n")
+    (stub / "ansible-playbook").write_text("#!/bin/sh\nexit 1\n")    # stop right after the machine step
+    for name in ("ssh", "ansible-playbook"):
+        (stub / name).chmod(0o755)
+    r = run(env_extra={"HOSTKIT_REBUILD_OUT": str(folder.parent / "out")})
+    assert "machine: root@203.0.113.9 port 22" in r.stdout, r.stdout + r.stderr
+    assert log.read_text().count("-refresh-only") == 1
+
+
+# -- restoring backups made before 0.3.0 (R19) --------------------------------
+
+def restore_env(tmp_path, staging):
+    """restore-server.sh fetch with restic/docker/hostkit stubbed: the restored
+    snapshot holds <root>/stacks/ORDER and, if given, dumps under `staging`."""
+    root, work, stub = tmp_path / "root", tmp_path / "work", tmp_path / "stub"
+    (root / "infra").mkdir(parents=True)
+    (root / "infra" / "backup.env").write_text("RESTIC_REPOSITORY=/nowhere\n")
+    stub.mkdir()
+    (stub / "restic").write_text(textwrap.dedent(f'''\
+        #!/bin/sh
+        echo "restic $*" >> "{tmp_path}/calls"
+        t=""; prev=""; for a; do [ "$prev" = --target ] && t=$a; prev=$a; done
+        mkdir -p "$t{root}/stacks" && echo services > "$t{root}/stacks/ORDER" && echo kept > "$t{root}/infra-marker"
+        {f'mkdir -p "$t/{staging}/postgres" && echo d > "$t/{staging}/postgres/shop.dump"' if staging else ':'}
+        '''))
+    for name in ("docker", "hostkit"):
+        (stub / name).write_text("#!/bin/sh\nexit 0\n")
+    for p in stub.iterdir():
+        p.chmod(0o755)
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_ROOT_DIR=str(root),
+               HOSTKIT_RESTORE_WORK=str(work))
+    return root, env
+
+
+@pytest.mark.parametrize("staging", ["var/lib/kit-backup/staging", "var/lib/hostkit-backup/staging"])
+def test_restore_reads_dumps_of_snapshots_made_before_and_after_0_3_0(tmp_path, staging):
+    root, env = restore_env(tmp_path, staging)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "fetch", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"dumps from /{staging}" in r.stdout
+    calls = (tmp_path / "calls").read_text()
+    assert "--tag hostkit-backup --tag kit-backup" in calls        # either tag: the newest nightly
+    assert (root / "infra-marker").exists()
+
+
+def test_restore_stops_when_the_snapshot_holds_no_dumps(tmp_path):
+    root, env = restore_env(tmp_path, None)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "fetch", "--host", "h", "--snapshot", "abc"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 1 and "holds no database dumps" in r.stdout
+    assert not (root / "infra-marker").exists()                   # nothing placed
+
+
+def test_fetch_logs_reads_log_copies_made_before_0_3_0(tmp_path):
+    stub, out = tmp_path / "stub", tmp_path / "out"
+    stub.mkdir()
+    (stub / "docker").write_text(textwrap.dedent(f'''\
+        #!/bin/sh
+        # restic in Docker: snapshots lists one copy; restore writes the old layout under /out.
+        echo "docker $*" >> "{tmp_path}/calls"
+        o=""; prev=""; for a; do [ "$prev" = -v ] && case "$a" in *:/out) o=${{a%:/out}};; esac; prev=$a; done
+        case "$*" in
+          *" snapshots "*) echo '[{{"short_id":"s1","time":"2026-10-28T00:40:00Z"}}]' ;;
+          *" restore "*) mkdir -p "$o/.restore/var/log/kit/journal/2026-10-27" && echo x > "$o/.restore/var/log/kit/journal/2026-10-27/00.gz" ;;
+        esac
+        '''))
+    (stub / "docker").chmod(0o755)
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text("".join(f"H_BACKUP_{k}='v'\n" for k in ("REPOSITORY", "REGION", "KEY_ID", "KEY", "RESTIC_PASSWORD")))
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_SECRETS=str(secrets),
+               XDG_CACHE_HOME=str(tmp_path / "cache"))
+    r = subprocess.run(["bash", str(HOME / "ops" / "fetch-logs.sh"), "h", "2026-10-27", "--out", str(out)],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert "--tag hostkit-logs --tag kit-logs" in calls and "--include /var/log/kit/journal/2026-10-27" in calls
+    assert (out / "journal" / "2026-10-27" / "00.gz").exists()
+
+
+def test_old_kit_variables_are_refused_with_the_rename_to_make(tmp_path):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    settings = folder / "host_vars" / "my-server.yml"
+    settings.write_text(settings.read_text() + "\nkit_images_keep_previous: 2\n")
+    r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", "render", str(folder)],
+                       env=cli.child_env(__version__), capture_output=True, text=True)
+    assert r.returncode != 0 and "still name kit_images_keep_previous: rename each to hostkit_" in r.stdout
+
+
+def test_backup_retag_shows_restics_error(tmp_path):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "restic").write_text("#!/bin/sh\necho 'Fatal: wrong password or no key found' >&2\nexit 1\n")
+    (stub / "restic").chmod(0o755)
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}")
+    r = subprocess.run(["bash", str(HOME / "ops" / "backup-retag.sh"), "--here", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "restic snapshots failed: Fatal: wrong password" in r.stderr
+    assert "Traceback" not in r.stderr

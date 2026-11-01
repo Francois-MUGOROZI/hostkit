@@ -1,9 +1,9 @@
 # Rendered by Ansible (roles/monitoring): each running app's nginx access log
-# (the kit's format, platform/defaults.yml edge.logs.format), one job per app.
+# (hostkit's format, hostkit's defaults.yml edge.logs.format), one job per app.
 # Only real responses (status 200-599) count: a WebSocket (101) stays open as
 # long as its page and would read as a very slow request.
 jobs:
-{% for app, s in (kit_summary | default({})).items() if s.state | default('running') == 'running' %}
+{% for app, s in (hostkit_summary | default({})).items() if s.state | default('running') == 'running' %}
   - name: {{ app }}
     path: /var/log/nginx/{{ app }}.access.log
     log_type: regexp

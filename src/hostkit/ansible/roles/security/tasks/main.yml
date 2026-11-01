@@ -12,12 +12,12 @@
     group: root
     mode: "0700"
   loop:
-    - /etc/kit-security
+    - /etc/hostkit-security
     - "{{ security_report_dir }}"
     - "{{ security_state_dir }}"
-    - /var/cache/kit-security
-    - /var/cache/kit-security/grype
-    - "/usr/local/lib/kit-security/grype-{{ security_grype_version }}"
+    - /var/cache/hostkit-security
+    - /var/cache/hostkit-security/grype
+    - "/usr/local/lib/hostkit-security/grype-{{ security_grype_version }}"
 
 - name: Grype's build for this server
   ansible.builtin.set_fact:
@@ -29,23 +29,23 @@
 - name: Download Grype (checked against its sha256)
   ansible.builtin.get_url:
     url: "https://github.com/anchore/grype/releases/download/v{{ security_grype_version }}/{{ security_grype_file }}"
-    dest: "/var/cache/kit-security/{{ security_grype_file }}"
+    dest: "/var/cache/hostkit-security/{{ security_grype_file }}"
     checksum: "sha256:{{ security_grype_sha256[security_grype_arch] }}"
     mode: "0600"
   when: not ansible_check_mode
 
 - name: Unpack it
   ansible.builtin.unarchive:
-    src: "/var/cache/kit-security/{{ security_grype_file }}"
-    dest: "/usr/local/lib/kit-security/grype-{{ security_grype_version }}"
+    src: "/var/cache/hostkit-security/{{ security_grype_file }}"
+    dest: "/usr/local/lib/hostkit-security/grype-{{ security_grype_version }}"
     remote_src: true
     include: [grype]
-    creates: "/usr/local/lib/kit-security/grype-{{ security_grype_version }}/grype"
+    creates: "/usr/local/lib/hostkit-security/grype-{{ security_grype_version }}/grype"
   when: not ansible_check_mode
 
 - name: Use that version
   ansible.builtin.file:
-    src: "/usr/local/lib/kit-security/grype-{{ security_grype_version }}/grype"
+    src: "/usr/local/lib/hostkit-security/grype-{{ security_grype_version }}/grype"
     dest: /usr/local/bin/grype
     state: link
     force: true
@@ -54,7 +54,7 @@
 - name: Install the checks
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../ops/security.py"
-    dest: /usr/local/sbin/kit-security
+    dest: /usr/local/sbin/hostkit-security
     owner: root
     group: root
     mode: "0700"
@@ -62,22 +62,22 @@
 - name: Write their settings
   ansible.builtin.template:
     src: security.conf.j2
-    dest: /etc/kit-security/security.conf
+    dest: /etc/hostkit-security/security.conf
     owner: root
     group: root
     mode: "0600"
 
 - name: Their service
   ansible.builtin.template:
-    src: kit-security@.service.j2
-    dest: /etc/systemd/system/kit-security@.service
+    src: hostkit-security@.service.j2
+    dest: /etc/systemd/system/hostkit-security@.service
     mode: "0644"
   notify: Reload systemd
 
 - name: Their timers
   ansible.builtin.template:
-    src: kit-security.timer.j2
-    dest: "/etc/systemd/system/kit-security-{{ item.key }}.timer"
+    src: hostkit-security.timer.j2
+    dest: "/etc/systemd/system/hostkit-security-{{ item.key }}.timer"
     mode: "0644"
   loop: "{{ security_timers | dict2items }}"
   loop_control:
@@ -89,7 +89,7 @@
 
 - name: Enable (or disable) the checks
   ansible.builtin.systemd_service:
-    name: "kit-security-{{ item.key }}.timer"
+    name: "hostkit-security-{{ item.key }}.timer"
     enabled: "{{ security_checks }}"
     state: "{{ 'started' if security_checks else 'stopped' }}"
   loop: "{{ security_timers | dict2items }}"
@@ -101,20 +101,20 @@
 # earlier mode, it is stopped and removed.
 - name: Certificate check left from certs mode
   ansible.builtin.stat:
-    path: /etc/systemd/system/kit-security-certs.timer
+    path: /etc/systemd/system/hostkit-security-certs.timer
   register: security_certs_timer
   when: "'certs' not in security_timers"
 
 - name: Stop it
   ansible.builtin.systemd_service:
-    name: kit-security-certs.timer
+    name: hostkit-security-certs.timer
     enabled: false
     state: stopped
   when: "'certs' not in security_timers and security_certs_timer.stat.exists and not ansible_check_mode"
 
 - name: Remove it
   ansible.builtin.file:
-    path: /etc/systemd/system/kit-security-certs.timer
+    path: /etc/systemd/system/hostkit-security-certs.timer
     state: absent
   when: "'certs' not in security_timers and security_certs_timer.stat.exists"
   notify: Reload systemd
@@ -123,7 +123,7 @@
 # run learns what is normal here (listening ports, SSH networks,
 # login and start-up files) without reporting it.
 - name: Learn what is normal on this server
-  ansible.builtin.command: /usr/local/sbin/kit-security watch
+  ansible.builtin.command: /usr/local/sbin/hostkit-security watch
   args:
     creates: "{{ security_state_dir }}/watch.json"
   when: security_checks and not ansible_check_mode

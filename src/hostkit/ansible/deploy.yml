@@ -1,21 +1,26 @@
 # Deploys the rendered configuration to the server and starts the stacks:
 #   hostkit deploy <server-folder> [--check --diff]
 # Options (-e):
-#   kit_stacks=shop,edge   only these stacks (default: all, in ORDER)
-#   kit_pull=always        pull newer images for floating tags (default: missing)
-#   kit_start=false        copy files only, start nothing
+#   hostkit_stacks=shop,edge   only these stacks (default: all, in ORDER)
+#   hostkit_pull=always        pull newer images for floating tags (default: missing)
+#   hostkit_start=false        copy files only, start nothing
 # Refuses when <server-folder>/rendered is not what the settings produce.
+- name: Rename from kit first (servers set up before hostkit 0.3.0)
+  ansible.builtin.import_playbook: rename.yml
+  vars:
+    hostkit_rename_by: deploy
+
 - name: Deploy
   hosts: all
   gather_facts: false
   vars:
-    kit_stack_list: "{{ kit_stacks.split(',') if kit_stacks | default('') else kit_model.stacks }}"
+    hostkit_stack_list: "{{ hostkit_stacks.split(',') if hostkit_stacks | default('') else hostkit_model.stacks }}"
   tasks:
     - name: Model
       ansible.builtin.import_role:
-        name: kit
+        name: hostkit
         tasks_from: model
     - name: Deploy
       ansible.builtin.import_role:
-        name: kit
+        name: hostkit
         tasks_from: deploy

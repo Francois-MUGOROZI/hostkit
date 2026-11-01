@@ -58,7 +58,7 @@
 - name: Swap only under real pressure
   ansible.builtin.copy:
     content: "# Managed by Ansible (roles/base).\nvm.swappiness = {{ base_swappiness | int }}\n"
-    dest: /etc/sysctl.d/60-kit-swap.conf
+    dest: /etc/sysctl.d/60-hostkit-swap.conf
     owner: root
     group: root
     mode: "0644"
@@ -78,7 +78,7 @@
 
 - name: How long and how much the journal keeps
   ansible.builtin.copy:
-    dest: /etc/systemd/journald.conf.d/60-kit.conf
+    dest: /etc/systemd/journald.conf.d/60-hostkit.conf
     mode: "0644"
     content: |
       # Managed by Ansible (roles/base).

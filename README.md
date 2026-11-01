@@ -23,13 +23,13 @@ server beyond what the roles manage.
 ## Install
 
 ```bash
-uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.2.0
+uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.0
 # or run it once, without installing:
-uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.2.0 hostkit --version
+uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.0 hostkit --version
 ```
 
 To work on hostkit itself: `uv tool install --editable <checkout>`. That counts
-as a **dev build** (`0.2.0+dev.<sha>`): see [the version pin](#the-version-pin).
+as a **dev build** (`0.3.0+dev.<sha>`): see [the version pin](#the-version-pin).
 
 Prerequisites on your machine:
 
@@ -47,7 +47,7 @@ Prerequisites on your machine:
 cp -R "$(hostkit path)/examples/hello-server" ./my-server && chmod -R u+w ./my-server
 #    (chmod: files copied from the install keep its modes, which may be read-only)
 #    edit my-server/hosts.yml (address) and my-server/host_vars/my-server.yml
-#    (ssh_admin_keys, kit.edge.acme_email, the engines), and my-server/apps/
+#    (ssh_admin_keys, hostkit.edge.acme_email, the engines), and my-server/apps/
 
 # 2. Write my-server/rendered/ from the settings and apps, and read the diff
 hostkit render my-server
@@ -73,7 +73,7 @@ Terraform state and rebuild reports there, beside the server folder.
 A server folder names the hostkit it is operated with, in its `host_vars`:
 
 ```yaml
-hostkit_version: "0.2.0"
+hostkit_version: "0.3.0"
 ```
 
 | Operation | Another version runs it | A dev build runs it |
@@ -85,12 +85,16 @@ hostkit_version: "0.2.0"
 - `HOSTKIT_ALLOW_DEV=1` allows a dev build to change a server (with a warning).
 - Several different `hostkit_version` values in one folder are refused.
 - `hostkit --version` prints the build; each deploy records it in the server's
-  manifest (`0.2.0`, or `0.2.0+dev.<sha>[.dirty]` for a source build).
+  manifest (`0.3.0`, or `0.3.0+dev.<sha>[.dirty]` for a source build).
 
 ## Operations
 
+On a server, the server command is `hostkit` too (`/usr/local/sbin/hostkit`):
+`hostkit status`, `hostkit drift` and the like run there, over SSH. The
+commands below run on your machine.
+
 Every operation runs from any folder. For a playbook, extra arguments pass
-through to `ansible-playbook` (`--check --diff`, `-e kit_stacks=shop,edge`,
+through to `ansible-playbook` (`--check --diff`, `-e hostkit_stacks=shop,edge`,
 `--tags backup`).
 
 | Command | What it does |
@@ -114,8 +118,8 @@ Secrets for backup access live in `$HOSTKIT_SECRETS` (default
 `~/.config/hostkit/secrets.env`), never in a repository; hostkit refuses a
 file that git tracks. Layout: [docs/secrets.env.example](docs/secrets.env.example).
 
-The server-side command is still `kit` (`kit status`, `kit drift`, `kit up`),
-with `kit-*` units, `/etc/kit.conf` and the `kit:` settings key.
+The server-side command is still `hostkit` (`hostkit status`, `hostkit drift`, `hostkit up`),
+with `hostkit-*` units, `/etc/hostkit.conf` and the `hostkit:` settings key.
 
 ## Documentation
 
@@ -125,12 +129,13 @@ with `kit-*` units, `/etc/kit.conf` and the `kit:` settings key.
 | [docs/app-contract.md](docs/app-contract.md) | Adding or changing an app: domains, routes, CSP sources, databases, memory, writable folders; pausing or removing an app |
 | [docs/edge.md](docs/edge.md) | What terminates TLS (`edge.tls`), and what Caddy and nginx do to a request: headers, limits, filters, logs, CSP, HSTS, status codes |
 | [docs/services.md](docs/services.md) | The shared engines, and the MinIO image you must choose |
-| [docs/database-onboarding.md](docs/database-onboarding.md) | What the kit creates for an app, per engine; backups and restore of one database |
+| [docs/database-onboarding.md](docs/database-onboarding.md) | What hostkit creates for an app, per engine; backups and restore of one database |
 | [docs/operators.md](docs/operators.md) | Who can operate the servers; adding or removing an operator; break-glass access |
 | [docs/rebuild-server.md](docs/rebuild-server.md) | A new server, or one rebuilt from the backup, in one command |
 | [docs/upgrades.md](docs/upgrades.md) | Moving a pinned version: nginx, Caddy, the engines, Docker, Netdata, Grype, Ubuntu |
+| [docs/upgrade-0.3.md](docs/upgrade-0.3.md) | Upgrading a server from 0.2.0 to 0.3.0: every `kit` name on the server becomes `hostkit` (with the way back) |
 | [docs/adr/](docs/adr/) | Why things are the way they are (decisions 0001 to 0005) |
-| [src/hostkit/ansible/README.md](src/hostkit/ansible/README.md) | Reference: every role and setting, the deploy, the `kit` command, backups, alerts, security checks |
+| [src/hostkit/ansible/README.md](src/hostkit/ansible/README.md) | Reference: every role and setting, the deploy, the `hostkit` command, backups, alerts, security checks |
 | [src/hostkit/ops/README.md](src/hostkit/ops/README.md) | Reference: every script |
 | [src/hostkit/terraform/servers/digitalocean/README.md](src/hostkit/terraform/servers/digitalocean/README.md) | The DigitalOcean machine adapter |
 

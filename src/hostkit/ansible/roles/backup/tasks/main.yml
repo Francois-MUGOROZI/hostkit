@@ -14,7 +14,7 @@
 - name: Stop when the backup target is not configured
   ansible.builtin.assert:
     that: backup_env.stat.exists
-    fail_msg: "{{ backup_env_file }} is missing — see platform/ansible/README.md (Backups)."
+    fail_msg: "{{ backup_env_file }} is missing — see hostkit's ansible/README.md (Backups)."
     quiet: true
 
 - name: Generate the repository password once
@@ -30,13 +30,13 @@
     group: root
     mode: "0700"
   loop:
-    - /etc/kit-backup
+    - /etc/hostkit-backup
     - "{{ backup_state_dir }}"
 
 - name: Install the backup script
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../ops/backup.sh"
-    dest: /usr/local/sbin/kit-backup
+    dest: /usr/local/sbin/hostkit-backup
     owner: root
     group: root
     mode: "0700"
@@ -44,7 +44,7 @@
 - name: Install the log copy script
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../ops/logs.sh"
-    dest: /usr/local/sbin/kit-logs
+    dest: /usr/local/sbin/hostkit-logs
     owner: root
     group: root
     mode: "0700"
@@ -52,7 +52,7 @@
 - name: Write the backup config
   ansible.builtin.template:
     src: backup.conf.j2
-    dest: /etc/kit-backup/backup.conf
+    dest: /etc/hostkit-backup/backup.conf
     owner: root
     group: root
     mode: "0600"
@@ -65,10 +65,10 @@
     group: root
     mode: "0644"
   loop:
-    - kit-backup.service
-    - kit-backup.timer
-    - kit-logs.service
-    - kit-logs.timer
+    - hostkit-backup.service
+    - hostkit-backup.timer
+    - hostkit-logs.service
+    - hostkit-logs.timer
   notify: Reload systemd
 
 - name: Initialise the repository if it does not exist yet
@@ -88,7 +88,7 @@
 
 - name: Enable (or disable) the daily backup timer
   ansible.builtin.systemd_service:
-    name: kit-backup.timer
+    name: hostkit-backup.timer
     enabled: "{{ backup_timer_enabled }}"
     state: "{{ 'started' if backup_timer_enabled else 'stopped' }}"
   # In check mode the unit file is not written yet, so there is nothing to enable.
@@ -96,7 +96,7 @@
 
 - name: Enable (or disable) the hourly log copy
   ansible.builtin.systemd_service:
-    name: kit-logs.timer
+    name: hostkit-logs.timer
     enabled: "{{ backup_timer_enabled and backup_logs }}"
     state: "{{ 'started' if backup_timer_enabled and backup_logs else 'stopped' }}"
   when: not ansible_check_mode

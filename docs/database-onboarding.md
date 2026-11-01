@@ -9,7 +9,7 @@ the MinIO image: [services.md](services.md). Rationale:
 
 ## What an app gets
 
-A server lists the engines it runs in `kit.services.enabled`. Each app then
+A server lists the engines it runs in `hostkit.services.enabled`. Each app then
 declares a need per engine, and the deploy creates the rest. An example of a
 server with three apps:
 
@@ -51,14 +51,14 @@ over the internal endpoint only.
 
 **Never run `docker compose down` in `/root/stacks/services`.** Every app's
 database lives in that one stack, so it would stop all of them at once.
-`kit up services` (or `docker compose up -d` there) recreates only the
+`hostkit up services` (or `docker compose up -d` there) recreates only the
 engines whose configuration changed. To restart one engine, name it:
 `cd /root/stacks/services && docker compose restart data-postgres`.
 
 ## Onboarding a new app
 
 Declare what the app needs in its `app.yml`
-([`app-contract.md`](app-contract.md#needs)). On deploy, `kit provision`
+([`app-contract.md`](app-contract.md#needs)). On deploy, `hostkit provision`
 creates whatever is missing, following the patterns below: least privilege,
 never `sa`/root. When the app's env file already holds a password, it uses
 that one. Otherwise it generates one (32 letters and digits, so it needs no
@@ -66,14 +66,14 @@ escaping in a URL or connection string) and adds the connection setting to
 the env file. It never rewrites an existing line, and it checks that every
 credential logs in.
 
-Below, for each engine: what `kit provision` does, written out as the
+Below, for each engine: what `hostkit provision` does, written out as the
 equivalent by hand, and the exact setting it writes. Use them for review and
 for manual work; prefer `needs` and the deploy.
 
 ### MSSQL
 
 ```sql
--- on data-mssql, as sa; the kit skips a login, database or user that exists
+-- on data-mssql, as sa; hostkit skips a login, database or user that exists
 CREATE LOGIN [newapp_app] WITH PASSWORD = N'<password>';
 CREATE DATABASE [NewAppDb];
 USE [NewAppDb];
@@ -112,25 +112,25 @@ mongodb://newapp_app:<password>@data-mongo:27017/newapp_db?authSource=newapp_db
 
 Apps share `data-redis` and its one password. `needs.redis` in `app.yml`
 takes only `services` (which containers join `redis_network`) and the
-variable that holds the password. There is nothing to create: the kit checks
+variable that holds the password. There is nothing to create: hostkit checks
 that the password logs in.
 
 Every app uses database 0. An app's env file may set `REDIS_DB`, but unless
 the app's code reads it, it has no effect. Per-app Redis databases and
 logins would need each app to read `REDIS_DB` and `REDIS_USERNAME` first.
 Until then:
-- the kit has no setting for a Redis database or user;
+- hostkit has no setting for a Redis database or user;
 - `state: down` and removing an app leave its Redis keys
   ([`app-contract.md`](app-contract.md#pausing-emptying-or-removing-an-app)).
 
-A Redis of its own for one app would need changes to the kit's code: `needs`
+A Redis of its own for one app would need changes to hostkit's code: `needs`
 accepts only the five built-in engines, and provisioning and backups are
 written per engine.
 
 ### PostgreSQL
 
 `data-postgres` (`postgres:18-alpine` by default) runs on `postgres_network`
-once `postgres` is in `kit.services.enabled`.
+once `postgres` is in `hostkit.services.enabled`.
 
 ```sql
 -- on data-postgres, as the superuser; role and database only when missing
@@ -151,7 +151,7 @@ postgresql://newapp_app:<password>@data-postgres:5432/newapp_db
 `minio` (in the services stack) is shared and needs an image you choose
 ([services.md](services.md#minio)). It is reached over `minio_network`.
 Each app gets its own bucket and a user limited to it, never another app's
-key or the root credential. The kit runs, with `<app>` the app's folder
+key or the root credential. hostkit runs, with `<app>` the app's folder
 name:
 
 ```bash
@@ -161,7 +161,7 @@ mc admin user add kitroot <access-key> <secret-key>
 mc admin policy attach kitroot newapp-rw --user <access-key>
 ```
 
-The access key is `kit-<app>-` plus 8 random characters, the secret key 32
+The access key is `hostkit-<app>-` plus 8 random characters, the secret key 32
 letters and digits. It writes them to the variables `needs.minio.env` names
 (`access_key: VAR, secret_key: VAR`); nothing else.
 
@@ -174,22 +174,22 @@ signature, so this cannot default to the internal endpoint.
 
 ## Backups & restore
 
-The nightly `kit-backup` lists the databases on each engine at run time, so
+The nightly `hostkit-backup` lists the databases on each engine at run time, so
 a new app's database, login or bucket is backed up from the next night with
 no change anywhere. MinIO buckets and IAM are backed up with the MinIO volume.
 An app set to `state: down` or removed from your repository gets a final
-backup first (tag `kit-final`, kept 180 days).
+backup first (tag `hostkit-final`, kept 180 days).
 Details: [ADR 0003](adr/0003-off-box-encrypted-backups.md).
 
 To restore one database, take its dump out of the latest nightly snapshot
-(tag `kit-backup`; the hourly `kit-logs` snapshots hold no dumps) and load it
+(tag `hostkit-backup`; the hourly `hostkit-logs` snapshots hold no dumps) and load it
 into a scratch database first (on the server):
 
 ```bash
 set -a; . /root/infra/backup.env; set +a
-restic snapshots --tag kit-backup                  # pick one, or use latest
-restic restore latest --tag kit-backup --target /tmp/r \
-  --include /var/lib/kit-backup/staging/postgres/shop.dump
+restic snapshots --tag hostkit-backup                  # pick one, or use latest
+restic restore latest --tag hostkit-backup --target /tmp/r \
+  --include /var/lib/hostkit-backup/staging/postgres/shop.dump
 # then e.g. pg_restore into a scratch database. Under the same staging/:
 # mssql/<db>.bak, mongo/all.archive (every database), redis/dump.rdb
 ```

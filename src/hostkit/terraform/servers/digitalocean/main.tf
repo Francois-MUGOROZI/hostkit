@@ -43,7 +43,7 @@ variable "ssh_key_fingerprints" {
 }
 
 variable "tags" {
-  description = "Droplet tags (kit-ephemeral marks throwaway servers for test-server.sh sweep)"
+  description = "Droplet tags (hostkit-ephemeral marks throwaway servers for test-server.sh sweep)"
   type        = list(string)
   default     = []
 }

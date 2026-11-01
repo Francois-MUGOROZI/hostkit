@@ -26,7 +26,7 @@ run() {
 
 # The server folders to check (absolute): a real folder (not a symlinked
 # copy) with apps.
-kit_inventories() { printf '%s\n' "${FOLDERS[@]}"; }
+hostkit_inventories() { printf '%s\n' "${FOLDERS[@]}"; }
 
 # The nginx image a rendered edge stack runs.
 edge_image() { awk '/^  nginx:/{f=1} f && /image:/{print $2; exit}' "$1/rendered/stacks/edge/compose.yml"; }
@@ -34,13 +34,13 @@ edge_image() { awk '/^  nginx:/{f=1} f && /image:/{print $2; exit}' "$1/rendered
 check_render() {
   # Committed rendered files must be exactly what the settings produce.
   local inv tmp rc=0
-  for inv in $(kit_inventories); do
+  for inv in $(hostkit_inventories); do
     tmp="$(mktemp -d)"
     # shellcheck disable=SC2086
     # Outside apps are rendered from their committed copy (rendered/stacks/<app>/source):
     # CI cannot read their repositories.
     if ! (${ANSIBLE_PLAYBOOK:-ansible-playbook} -i "$inv" "$HOSTKIT_HOME/ansible/render.yml" \
-          -e "kit_out=$tmp/rendered" -e kit_sources_offline=true >"$tmp/log" 2>&1); then
+          -e "hostkit_out=$tmp/rendered" -e hostkit_sources_offline=true >"$tmp/log" 2>&1); then
       tail -20 "$tmp/log"; rc=1
     elif ! diff -r "$inv/rendered" "$tmp/rendered"; then
       echo "BAD  $inv/rendered is out of date: run hostkit render and commit"; rc=1
@@ -71,12 +71,12 @@ stand_in_certs() {
 check_nginx() {
   # The rendered edge config, mounted the way the edge stack mounts it.
   local inv rc=0 certs
-  for inv in $(kit_inventories); do
+  for inv in $(hostkit_inventories); do
     certs="$(stand_in_certs "$inv")" || { rc=1; continue; }
     docker run --rm --network none --read-only --user 101:1001 \
       --tmpfs /tmp --tmpfs /var/cache/nginx:uid=101,gid=1001 --tmpfs /var/log/nginx:uid=101,gid=1001 \
-      -v "$inv/rendered/config/edge/nginx:/etc/nginx/kit:ro" -v "$certs:/etc/nginx/certs:ro" \
-      "$(edge_image "$inv")" nginx -t -q -c /etc/nginx/kit/nginx.conf \
+      -v "$inv/rendered/config/edge/nginx:/etc/nginx/hostkit:ro" -v "$certs:/etc/nginx/certs:ro" \
+      "$(edge_image "$inv")" nginx -t -q -c /etc/nginx/hostkit/nginx.conf \
       && echo "ok   $inv" || rc=1
     rm -rf "$certs"
   done
@@ -88,7 +88,7 @@ check_keepalive() {
   # answering "Connection: keep-alive" then gets a second request it refuses
   # (bare 400). Every upstream must say keepalive 0.
   local inv rc=0 reuse
-  for inv in $(kit_inventories); do
+  for inv in $(hostkit_inventories); do
     reuse="$(grep -h '^upstream ' "$inv"/rendered/config/edge/nginx/sites/*.conf 2>/dev/null | grep -v 'keepalive 0;')"
     if [ -n "$reuse" ]; then echo "BAD  $inv: upstream without keepalive 0: $reuse"; rc=1
     else echo "ok   $inv"; fi
@@ -121,11 +121,11 @@ PY
 }
 
 check_compose() {
-  # Every stack as the server runs it: an app's compose.yml with its kit.yml.
+  # Every stack as the server runs it: an app's compose.yml with its hostkit.yml.
   # Env files and bind sources live only on servers; structure and syntax only.
   local inv s app src root tmp f rc=0
-  for inv in $(kit_inventories); do
-    root="$(awk '/^kit_root_dir:/{print $2}' "$inv/rendered/model.yml")"
+  for inv in $(hostkit_inventories); do
+    root="$(awk '/^hostkit_root_dir:/{print $2}' "$inv/rendered/model.yml")"
     tmp="$(mktemp -d)"
     for s in services edge; do
       mkdir -p "$tmp/$s"
@@ -141,7 +141,7 @@ check_compose() {
       mkdir -p "$tmp/$app"
       stand_in_env_files "$src/compose.yml" '${APP_DIR}/' "$tmp/$app/" >/dev/null
       APP_DIR="$tmp/$app" docker compose -p "$app" -f "$src/compose.yml" \
-        -f "$inv/rendered/stacks/$app/kit.yml" config -q --no-env-resolution \
+        -f "$inv/rendered/stacks/$app/hostkit.yml" config -q --no-env-resolution \
         && echo "ok   $inv $app" || rc=1
     done
     rm -rf "$tmp"
@@ -153,7 +153,7 @@ check_edge() {
   # What nginx answers per host and path (ci/edge-test/) must match
   # the committed edge-responses.txt: a change to it shows in the pull request.
   local inv out rc=0 args certs
-  for inv in $(kit_inventories); do
+  for inv in $(hostkit_inventories); do
     [ -f "$inv/edge-responses.txt" ] || continue
     certs="$(stand_in_certs "$inv")" || { rc=1; continue; }
     # Per-folder probe options (e.g. --real apps/<app>/compose.yml:<service>
@@ -171,9 +171,9 @@ check_edge() {
     if compgen -G "$certs/*.crt" >/dev/null; then args+=(--certs "$certs"); fi
     out="$(mktemp)"
     # The test network takes a free subnet when the edge's own is taken locally
-    # (KIT_EDGE_TEST_SUBNET forces one).
+    # (HOSTKIT_EDGE_TEST_SUBNET forces one).
     if ! (cd "$inv" && python3 "$HERE/edge-test/edge-test.py" --config "$inv/rendered/config/edge/nginx" \
-         --image "$(edge_image "$inv")" --subnet "${KIT_EDGE_TEST_SUBNET:-auto}" ${args[@]+"${args[@]}"}) >"$out"; then
+         --image "$(edge_image "$inv")" --subnet "${HOSTKIT_EDGE_TEST_SUBNET:-auto}" ${args[@]+"${args[@]}"}) >"$out"; then
       echo "BAD  $inv: the edge test did not run"; rc=1
     elif diff -u "$inv/edge-responses.txt" "$out"; then
       echo "ok   $inv"

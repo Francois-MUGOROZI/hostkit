@@ -6,7 +6,7 @@ REMIND_HOURS="{{ security_remind_hours }}"
 WATCH_FILES="{{ security_watch_files | join(' ') }}"
 DEBSUMS_IGNORE="{{ security_debsums_ignore | join(' ') }}"
 GRYPE="/usr/local/bin/grype"
-GRYPE_DB_DIR="/var/cache/kit-security/grype"
+GRYPE_DB_DIR="/var/cache/hostkit-security/grype"
 SEVERITIES="{{ security_severities | join(' ') }}"
 NGINX_LOG_DIR="/var/log/nginx"
 {% for k, v in security_apps.items() %}

@@ -20,8 +20,8 @@ The configuration's edge.tls mode is read from it:
   edge-test.py --config <dir> --image <nginx image> [--certs <dir>]
                [--subnet <test subnet>|auto] [--extra-host <name>]... > responses.txt
 
-  --config  a rendered config directory, mounted whole at /etc/nginx/kit and
-            started with -c /etc/nginx/kit/nginx.conf
+  --config  a rendered config directory, mounted whole at /etc/nginx/hostkit and
+            started with -c /etc/nginx/hostkit/nginx.conf
   --certs   certificate files for /etc/nginx/certs (certs mode; stand-ins)
 
 Needs Docker. Images: the nginx image and python:3.13-alpine.
@@ -100,7 +100,7 @@ def mode_of(config):
         text += "".join(open(os.path.join(root, f)).read() for f in files if f.endswith(".conf"))
     if "listen 8443 ssl" in text:
         return "certs"
-    if "$kit_trusted_proxy = 0" in text:
+    if "$hostkit_trusted_proxy = 0" in text:
         return "proxy"
     return "caddy"
 
@@ -176,7 +176,7 @@ def main():
         config = copy
     image = a.image
     upstreams, names = scan(config)
-    run = f"kit-edgetest-{uuid.uuid4().hex[:8]}"
+    run = f"hostkit-edgetest-{uuid.uuid4().hex[:8]}"
     containers, projects = [], []
     real = dict(r.rsplit(":", 1)[::-1] for r in a.real)       # service -> compose file
     sh("docker", "network", "create", "--subnet", a.subnet, run)
@@ -209,10 +209,10 @@ def main():
                "python", "/stub.py", "serve", *sorted(ports))
             containers.append(c)
         nginx = f"{run}-nginx"
-        mounts = ["-v", f"{config}:/etc/nginx/kit:ro"]
+        mounts = ["-v", f"{config}:/etc/nginx/hostkit:ro"]
         if a.certs:
             mounts += ["-v", f"{os.path.abspath(a.certs)}:/etc/nginx/certs:ro"]
-        cmd = ["nginx", "-c", "/etc/nginx/kit/nginx.conf", "-g", "daemon off;"]
+        cmd = ["nginx", "-c", "/etc/nginx/hostkit/nginx.conf", "-g", "daemon off;"]
         sh("docker", "run", "-d", "--rm", "--name", nginx, "--network", run, "--network-alias", "nginx",
            "--read-only", "--tmpfs", "/var/cache/nginx:uid=101,gid=101", "--tmpfs", "/var/log/nginx:uid=101,gid=101",
            "--tmpfs", "/tmp", "--user", "101:1001", *mounts, image, *cmd)

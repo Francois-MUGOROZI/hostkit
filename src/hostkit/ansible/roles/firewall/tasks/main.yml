@@ -46,8 +46,8 @@
 
 - name: Install the Docker-aware rule script
   ansible.builtin.copy:
-    src: kit-firewall.sh
-    dest: /usr/local/sbin/kit-firewall
+    src: hostkit-firewall.sh
+    dest: /usr/local/sbin/hostkit-firewall
     owner: root
     group: root
     mode: "0700"
@@ -55,7 +55,7 @@
 
 - name: Create the rule config directory
   ansible.builtin.file:
-    path: /etc/kit-firewall
+    path: /etc/hostkit-firewall
     state: directory
     owner: root
     group: root
@@ -64,7 +64,7 @@
 - name: Write the blocklist
   ansible.builtin.template:
     src: blocklist.j2
-    dest: /etc/kit-firewall/blocklist
+    dest: /etc/hostkit-firewall/blocklist
     owner: root
     group: root
     mode: "0644"
@@ -73,7 +73,7 @@
 - name: Write the egress settings
   ansible.builtin.template:
     src: egress.conf.j2
-    dest: /etc/kit-firewall/egress.conf
+    dest: /etc/hostkit-firewall/egress.conf
     owner: root
     group: root
     mode: "0644"
@@ -81,8 +81,8 @@
 
 - name: Install the rule service
   ansible.builtin.template:
-    src: kit-firewall.service.j2
-    dest: /etc/systemd/system/kit-firewall.service
+    src: hostkit-firewall.service.j2
+    dest: /etc/systemd/system/hostkit-firewall.service
     owner: root
     group: root
     mode: "0644"
@@ -90,7 +90,7 @@
 
 - name: Enable the rule service
   ansible.builtin.systemd_service:
-    name: kit-firewall
+    name: hostkit-firewall
     enabled: true
     daemon_reload: true
   when: not ansible_check_mode

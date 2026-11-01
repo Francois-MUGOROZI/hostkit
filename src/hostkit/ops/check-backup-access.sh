@@ -35,7 +35,7 @@ set -uo pipefail
 names=(RESTIC_REPOSITORY AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD)
 declare -A typed
 for v in "${names[@]}"; do IFS= read -r "typed[$v]"; done
-root=$(sed -n 's/^ROOT_DIR=//p' /etc/kit.conf 2>/dev/null); root=${root:-/root}
+root=$(sed -n 's/^ROOT_DIR=//p' /etc/hostkit.conf 2>/dev/null); root=${root:-/root}
 env_file="$root/infra/backup.env"
 value() {
   if [ "$1" = RESTIC_PASSWORD ]; then head -n1 "$(sed -n 's/^RESTIC_PASSWORD_FILE=//p' "$env_file")" 2>/dev/null
@@ -52,7 +52,7 @@ if out=$(env -i PATH="$PATH" HOME=/nonexistent \
     RESTIC_REPOSITORY="${typed[RESTIC_REPOSITORY]}" AWS_DEFAULT_REGION="${typed[AWS_DEFAULT_REGION]}" \
     AWS_ACCESS_KEY_ID="${typed[AWS_ACCESS_KEY_ID]}" AWS_SECRET_ACCESS_KEY="${typed[AWS_SECRET_ACCESS_KEY]}" \
     RESTIC_PASSWORD="${typed[RESTIC_PASSWORD]}" \
-    restic --no-cache snapshots --tag kit-backup --latest 1 --compact 2>&1); then
+    restic --no-cache snapshots --tag hostkit-backup --tag kit-backup --latest 1 --compact 2>&1); then
   echo "  OK: they open it. Newest nightly backup:"
   grep -E '^[0-9a-f]{8} ' <<<"$out" | sort -k2,3 | tail -1 | sed 's/^/    /'
 else

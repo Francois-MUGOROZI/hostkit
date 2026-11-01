@@ -12,25 +12,25 @@
 #   - SSH auth settings, Docker daemon config, the C2 block rule.
 #
 # Usage: hostkit check-server [-i <server-folder>] <ip> [ssh-port] > report.txt
-# Env:   KIT_CHECK_HOSTS  space-separated hostnames (default: every server_name
+# Env:   HOSTKIT_CHECK_HOSTS  space-separated hostnames (default: every server_name
 #                         in the rendered nginx config of the server folder,
-#                         -i or KIT_CHECK_INVENTORY)
-#        KIT_CHECK_PORTS  ports to probe from outside
+#                         -i or HOSTKIT_CHECK_INVENTORY)
+#        HOSTKIT_CHECK_PORTS  ports to probe from outside
 
 set -uo pipefail
 
 USAGE="usage: hostkit check-server [-i <server-folder>] <ip> [ssh-port]"
-if [ "${1:-}" = -i ]; then KIT_CHECK_INVENTORY="${2:?$USAGE}"; shift 2; fi
+if [ "${1:-}" = -i ]; then HOSTKIT_CHECK_INVENTORY="${2:?$USAGE}"; shift 2; fi
 IP="${1:?$USAGE}"
 SSH_PORT="${2:-22}"
-if [ -z "${KIT_CHECK_HOSTS:-}" ] && [ -z "${KIT_CHECK_INVENTORY:-}" ]; then
-  echo "name the server folder (-i <server-folder>) or the hosts (KIT_CHECK_HOSTS)" >&2; exit 2
+if [ -z "${HOSTKIT_CHECK_HOSTS:-}" ] && [ -z "${HOSTKIT_CHECK_INVENTORY:-}" ]; then
+  echo "name the server folder (-i <server-folder>) or the hosts (HOSTKIT_CHECK_HOSTS)" >&2; exit 2
 fi
-PORTS="${KIT_CHECK_PORTS:-22 80 202 443 1433 1434 1435 5432 6379 7002 9000 9001 15000 15001 15002 15003 27017 27021}"
+PORTS="${HOSTKIT_CHECK_PORTS:-22 80 202 443 1433 1434 1435 5432 6379 7002 9000 9001 15000 15001 15002 15003 27017 27021}"
 
 hosts() {
-  if [ -n "${KIT_CHECK_HOSTS:-}" ]; then tr ' ' '\n' <<<"$KIT_CHECK_HOSTS"; return; fi
-  grep -rhoE "^[[:space:]]*server_name[[:space:]]+[^;]+;" "${KIT_CHECK_INVENTORY%/}/rendered/config/edge/nginx/" \
+  if [ -n "${HOSTKIT_CHECK_HOSTS:-}" ]; then tr ' ' '\n' <<<"$HOSTKIT_CHECK_HOSTS"; return; fi
+  grep -rhoE "^[[:space:]]*server_name[[:space:]]+[^;]+;" "${HOSTKIT_CHECK_INVENTORY%/}/rendered/config/edge/nginx/" \
     | sed -E 's/^[[:space:]]*server_name[[:space:]]+//; s/;$//' | tr ' ' '\n' \
     | grep -vxE '_|localhost|~.*' | grep . | sort -u
 }

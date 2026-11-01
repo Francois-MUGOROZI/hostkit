@@ -9,8 +9,8 @@
 #   - LOGS_DIR/security (the security checks' reports, roles/security) and
 #     LOGS_PATHS (nginx's logs) as they are.
 # restic sends only what is new since the last run, into the nightly backup's
-# encrypted repository, as snapshots tagged kit-logs: a restore or rebuild
-# never uses them (they take kit-backup), and platform/ops/fetch-logs.sh
+# encrypted repository, as snapshots tagged hostkit-logs: a restore or rebuild
+# never uses them (they take hostkit-backup), and ops/fetch-logs.sh
 # downloads a range of days to read with zgrep. The nightly backup's prune
 # frees what retention drops here.
 #
@@ -19,14 +19,14 @@
 # A file holds the hours since the run before, so after a stop it can hold
 # more than one hour; every line carries its time.
 #
-# Config: /etc/kit-backup/backup.conf (Ansible `backup` role).
+# Config: /etc/hostkit-backup/backup.conf (Ansible `backup` role).
 #
-# Usage: kit-logs            # write the hours since the last run, upload, retention
-#        kit-logs --export   # write them only (testing)
+# Usage: hostkit-logs            # write the hours since the last run, upload, retention
+#        hostkit-logs --export   # write them only (testing)
 
 set -Eeuo pipefail
 
-CONF="${KIT_BACKUP_CONF:-/etc/kit-backup/backup.conf}"
+CONF="${HOSTKIT_BACKUP_CONF:-/etc/hostkit-backup/backup.conf}"
 # shellcheck source=/dev/null
 . "$CONF"
 : "${RESTIC_ENV_FILE:?}" "${BACKUP_HOST:?}" "${STATE_DIR:?}" "${LOGS_DIR:?}"
@@ -34,10 +34,10 @@ LOGS_PATHS="${LOGS_PATHS:-}"
 LOGS_KEEP_DAYS="${LOGS_KEEP_DAYS:-90}"
 LOGS_RETENTION="${LOGS_RETENTION:---keep-hourly 24 --keep-daily 7 --keep-weekly 4 --keep-monthly 3}"
 
-log() { echo "kit-logs: $*"; }
+log() { echo "hostkit-logs: $*"; }
 trap 'log "FAILED at line $LINENO"' ERR
 
-exec 9>/run/kit-logs.lock
+exec 9>/run/hostkit-logs.lock
 flock -n 9 || { log "already running"; exit 1; }
 
 CURSOR="$STATE_DIR/logs-cursor"
@@ -99,7 +99,7 @@ set -a
 . "$RESTIC_ENV_FILE"
 set +a
 # The nightly backup holds the repository's lock while it prunes: wait for it.
-restic backup -q --host "$BACKUP_HOST" --tag kit-logs --retry-lock 30m "${paths[@]}"
+restic backup -q --host "$BACKUP_HOST" --tag hostkit-logs --retry-lock 30m "${paths[@]}"
 # shellcheck disable=SC2086
-restic forget -q --host "$BACKUP_HOST" --tag kit-logs --group-by host,tags --retry-lock 30m $LOGS_RETENTION
+restic forget -q --host "$BACKUP_HOST" --tag hostkit-logs --group-by host,tags --retry-lock 30m $LOGS_RETENTION
 date -u '+%Y-%m-%dT%H:%M:%SZ' > "$STATE_DIR/logs-success"

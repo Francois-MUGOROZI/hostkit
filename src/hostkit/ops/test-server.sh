@@ -13,23 +13,23 @@
 #   test-server.sh sweep [max-hours]           # destroy tagged droplets older than this (default 6)
 #   test-server.sh list
 #
-# KIT_DO_CONTEXT must name the doctl context (account/team) to bill: doctl's
+# HOSTKIT_DO_CONTEXT must name the doctl context (account/team) to bill: doctl's
 # *current* context may belong to another team, and droplets created there
 # are invisible from your own account. `up` prints the account it uses.
 #
 # The SSH key is the DigitalOcean key whose fingerprint matches a local
-# ~/.ssh/*.pub, unless KIT_DO_SSH_KEY (ID or fingerprint) is set.
+# ~/.ssh/*.pub, unless HOSTKIT_DO_SSH_KEY (ID or fingerprint) is set.
 
 set -euo pipefail
 
-: "${KIT_DO_CONTEXT:?set KIT_DO_CONTEXT to the doctl context to use (doctl auth list)}"
-dctl() { doctl --context "$KIT_DO_CONTEXT" "$@"; }
+: "${HOSTKIT_DO_CONTEXT:?set HOSTKIT_DO_CONTEXT to the doctl context to use (doctl auth list)}"
+dctl() { doctl --context "$HOSTKIT_DO_CONTEXT" "$@"; }
 
-TAG="kit-ephemeral"
-IMAGE="${KIT_DO_IMAGE:-ubuntu-24-04-x64}"
+TAG="hostkit-ephemeral"
+IMAGE="${HOSTKIT_DO_IMAGE:-ubuntu-24-04-x64}"
 
 ssh_key() {
-  if [ -n "${KIT_DO_SSH_KEY:-}" ]; then echo "$KIT_DO_SSH_KEY"; return; fi
+  if [ -n "${HOSTKIT_DO_SSH_KEY:-}" ]; then echo "$HOSTKIT_DO_SSH_KEY"; return; fi
   local fp
   for pub in "$HOME"/.ssh/*.pub; do
     fp="$(ssh-keygen -lf "$pub" -E md5 2>/dev/null | awk '{print $2}' | sed 's/^MD5://')"
@@ -38,7 +38,7 @@ ssh_key() {
       echo "$fp"; return
     fi
   done
-  echo "no local SSH key is registered with DigitalOcean; set KIT_DO_SSH_KEY" >&2
+  echo "no local SSH key is registered with DigitalOcean; set HOSTKIT_DO_SSH_KEY" >&2
   exit 1
 }
 

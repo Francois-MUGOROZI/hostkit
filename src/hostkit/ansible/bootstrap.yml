@@ -9,7 +9,7 @@
 #
 # A machine with things already on it (a web server on 80/443, Docker with
 # containers, another web server package) is reported and left alone: nothing
-# here removes anything. A server the kit already runs (/etc/kit.conf) skips
+# here removes anything. A server hostkit already runs (/etc/hostkit.conf) skips
 # the contract checks. hostkit rebuild runs this for you.
 
 - name: Contract and takeover (with the login we were given)
@@ -34,10 +34,13 @@
       ansible.builtin.setup:
         gather_subset: [min, hardware, mounts]
 
-    - name: Is it already a kit server?
-      ansible.builtin.stat:
-        path: /etc/kit.conf
-      register: bootstrap_ours
+    - name: Is it already a hostkit server?
+      # /etc/kit.conf: a server set up before hostkit 0.3.0.
+      ansible.builtin.command:
+        argv: [test, -e, /etc/hostkit.conf, -o, -e, /etc/kit.conf]
+      register: bootstrap_marker
+      changed_when: false
+      failed_when: false
 
     - name: What is already on it
       ansible.builtin.shell: |
@@ -56,7 +59,7 @@
         executable: /bin/bash
       register: bootstrap_found
       changed_when: false
-      when: not bootstrap_ours.stat.exists
+      when: bootstrap_marker.rc != 0
 
     - name: Check the contract (nothing has been changed yet)
       ansible.builtin.assert:
@@ -70,7 +73,7 @@
           {{ ([] if ansible_facts.distribution == bootstrap_os.distribution
                      and ansible_facts.distribution_version == bootstrap_os.version
                else ['OS is ' ~ ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version
-                     ~ ', the kit needs ' ~ bootstrap_os.distribution ~ ' ' ~ bootstrap_os.version])
+                     ~ ', hostkit needs ' ~ bootstrap_os.distribution ~ ' ' ~ bootstrap_os.version])
              + ([] if ansible_facts.architecture == bootstrap_os.architecture
                 else ['architecture ' ~ ansible_facts.architecture ~ ', the images are ' ~ bootstrap_os.architecture])
              + ([] if ansible_facts.memtotal_mb >= bootstrap_ram_mb | int
@@ -80,7 +83,7 @@
              + (bootstrap_found.stdout_lines | select('match', '^listening: \\S') | list)
              + (bootstrap_found.stdout_lines | select('match', '^containers: [1-9]') | list)
              + (bootstrap_found.stdout_lines | select('match', '^package: ') | list) }}
-      when: not bootstrap_ours.stat.exists
+      when: bootstrap_marker.rc != 0
 
     - name: Admin keys are set (password login is about to be turned off)
       ansible.builtin.assert:

@@ -8,7 +8,7 @@ monitoring_smtp_env_file: "{{ root_dir | default('/root') }}/infra/smtp.env"
 monitoring_alert_email: ""
 
 # Netdata: host + per-container metrics with history, its stock alerts (RAM,
-# swap, CPU, disk space, unhealthy containers) and health.d/kit-alerts.conf.
+# swap, CPU, disk space, unhealthy containers) and health.d/hostkit-alerts.conf.
 # Dashboard on 127.0.0.1 only — open it through an SSH tunnel.
 monitoring_netdata: true
 monitoring_netdata_version: "2.12.2"
@@ -19,11 +19,11 @@ monitoring_netdata_tier0_size: "512MiB"
 # Backups (roles/backup): email at once when a run fails, and alert when the
 # last success is older than this many hours (0 = no age alert).
 monitoring_backup_alert_on_failure: true
-monitoring_backup_state_file: /var/lib/kit-backup/last-success
+monitoring_backup_state_file: /var/lib/hostkit-backup/last-success
 monitoring_backup_max_age_hours: 26
 # The hourly log copy (roles/backup, backup_logs): alert when its last
 # success is older than this many hours (0 = no alert).
-monitoring_logs_state_file: /var/lib/kit-backup/logs-success
+monitoring_logs_state_file: /var/lib/hostkit-backup/logs-success
 monitoring_logs_max_age_hours: "{{ 6 if backup_logs | default(false) and backup_timer_enabled | default(true) else 0 }}"
 
 # Resource spikes and unusual behaviour, emailed by Netdata when they start
@@ -54,8 +54,8 @@ monitoring_web: true
 # missing ones are created, unlisted ones deleted; others are left alone.
 monitoring_uptime: false
 # The URLs: by default every app's `uptime:` (app.yml, rendered into
-# inventories/<server>/rendered/model.yml); set a list to override.
-monitoring_uptime_checks: "{{ kit_uptime_checks | default([]) }}"
+# <server-folder>/rendered/model.yml); set a list to override.
+monitoring_uptime_checks: "{{ hostkit_uptime_checks | default([]) }}"
 monitoring_uptime_key_file: "{{ root_dir | default('/root') }}/infra/uptimerobot.env"
 # Seconds between checks; 300 is the free plan's minimum.
 monitoring_uptime_interval: 300
