@@ -417,3 +417,16 @@ def test_a_stack_installed_before_0_3_0_keeps_its_state(tmp_path):
     (tmp_path / "new" / ".env").write_text("HOSTKIT_STATE=paused\n")
     assert ops.state("old", base=str(tmp_path)) == "down"      # not read as running (no data deletion asked)
     assert ops.state("new", base=str(tmp_path)) == "paused"
+
+
+def test_a_down_app_emptied_before_0_3_0_is_not_planned_again(tmp_path, monkeypatch):
+    stacks = tmp_path / "stacks"
+    for s in ("old", "new", "fresh"):
+        (stacks / s).mkdir(parents=True)
+        (stacks / s / ".env").write_text("HOSTKIT_STATE=down\n")
+    (stacks / "ORDER").write_text("old new fresh\n")
+    (stacks / "old" / ".kit-wiped").write_text("")         # brought back by a rebuild from an older backup
+    (stacks / "new" / ".hostkit-wiped").write_text("")
+    monkeypatch.setattr(ops, "STACKS", str(stacks))
+    monkeypatch.setattr(ops, "stray_stacks", lambda listed: [])
+    assert ops.lifecycle_plan() == [("down", "fresh")]

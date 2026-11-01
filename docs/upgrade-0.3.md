@@ -70,7 +70,8 @@ grep -lE '(^|[^a-z])kit\.yml|(^|[^A-Z_])KIT_' <root_dir>/stacks/*/.env
 systemctl list-unit-files 'kit*'
 iptables -S | grep -E '(^|[^A-Z])KIT-|(^|[^a-z])kit-'
 docker ps -a --format '{{.Names}} {{.Labels}}' | grep -E '(^| |,)kit\.'
-restic snapshots --host <backup host> --tag kit-backup,kit-final,kit-logs --compact   # after backup-retag
+# after backup-retag; repeated --tag means any of them (a,b,c would mean all three on one snapshot)
+restic snapshots --host <backup host> --tag kit-backup --tag kit-final --tag kit-logs --compact
 ```
 
 Each prints nothing (restic: no snapshots). One exception is expected: an

@@ -245,8 +245,10 @@ def cmd_up(a):
         if r.returncode != 0:
             sys.exit(f"hostkit: {s}: compose up failed:\n{r.stderr.strip()}")
         healthy = wait_healthy(s, a.timeout)
-        if healthy and os.path.exists(os.path.join(STACKS, s, WIPED)):
-            os.remove(os.path.join(STACKS, s, WIPED))      # running again after state down
+        if healthy and wiped(s):
+            for m in WIPED_MARKERS:                      # running again after state down
+                if os.path.exists(os.path.join(STACKS, s, m)):
+                    os.remove(os.path.join(STACKS, s, m))
         history = record_images(s)
         if healthy:
             prune_images(history, refs=[r for refs in moving_refs(s).values() for r in refs])
@@ -302,6 +304,13 @@ def stray_stacks(deployed):
 # a final backup (hostkit-backup --final, tag hostkit-final) is taken first.
 
 WIPED = ".hostkit-wiped"   # in a stack folder: its data was emptied for state down
+# The same marker as written before hostkit 0.3.0 (a rebuild from an older
+# backup brings it back): either one means already emptied.
+WIPED_MARKERS = (WIPED, ".kit-wiped")
+
+
+def wiped(stack):
+    return any(os.path.exists(os.path.join(STACKS, stack, m)) for m in WIPED_MARKERS)
 
 
 def state(stack, base=None):
@@ -328,7 +337,7 @@ def lifecycle_plan(bundle=None):
         st = state(s, base)
         if st == "paused" and here and running_containers(s):
             plan.append(("pause", s))
-        elif st == "down" and here and not os.path.exists(os.path.join(STACKS, s, WIPED)):
+        elif st == "down" and here and not wiped(s):
             plan.append(("down", s))
     plan += [("destroy", s) for s in stray_stacks(listed)]
     return plan
@@ -1332,7 +1341,7 @@ def tracked_files():
     for r in roots:
         for d, _, fs in os.walk(r):
             for f in fs:
-                if f in ("MANIFEST", "MANIFEST.commit", WIPED):
+                if f in ("MANIFEST", "MANIFEST.commit", *WIPED_MARKERS):
                     continue
                 yield os.path.join(d, f)
     if os.path.exists("/etc/logrotate.d/hostkit-nginx"):

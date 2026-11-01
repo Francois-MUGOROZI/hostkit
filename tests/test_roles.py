@@ -203,3 +203,82 @@ def test_the_drift_timer_is_not_asked_for_in_check_mode_before_it_exists():
     assert timer["when"] == "not (ansible_check_mode and hostkit_drift_units.changed)"
     units = next(t for t in tasks if t.get("name") == "Daily drift check units")
     assert units["register"] == "hostkit_drift_units"
+
+
+
+LOCKDOWN_MORE = r"""
+set -e
+mkdir -p /stub /enabled /usr/local/sbin /etc/systemd/system /var/lib/kit
+cat > /stub/systemctl <<'S'
+#!/bin/bash
+# Units are files; "enabled" is a file in /enabled.
+echo "systemctl $*" >> /calls
+case "$1" in
+  list-unit-files) for f in /etc/systemd/system/${!#}; do [ -f "$f" ] && echo "$(basename "$f") enabled"; done ;;
+  is-enabled) [ -e "/enabled/${!#}" ]; exit $? ;;
+  enable) for a in "$@"; do case "$a" in *.service) touch "/enabled/$a" ;; esac; done ;;
+  daemon-reload) [ ! -e /fail-reload ]; exit $? ;;
+  disable) for a in "$@"; do case "$a" in *.service) rm -f "/enabled/$a" ;; esac; done ;;
+esac
+exit 0
+S
+cat > /stub/iptables <<'S'
+#!/bin/bash
+# Rules are lines of /rules as `iptables -S` prints them.
+echo "iptables $*" >> /calls
+touch /rules
+case "$1" in
+  -S) cat /rules ;;
+  -n) [ -e "/chain-$3" ]; exit $? ;;
+  -N) touch "/chain-$2" ;;
+  -X) rm -f "/chain-$2" ;;
+  -I|-A) shift; echo "-A $*" >> /rules ;;
+  -C) shift; grep -qxF -- "-A $*" /rules; exit $? ;;
+  -D) shift; grep -qxF -- "-A $*" /rules || exit 1; grep -vxF -- "-A $*" /rules > /rules.n || true; mv /rules.n /rules ;;
+esac
+exit 0
+S
+printf '#!/bin/sh\necho "default via 10.0.0.1 dev ens3"\n' > /stub/ip
+chmod +x /stub/*; export PATH=/stub:$PATH
+
+sed 's/hostkit-egress-lockdown/kit-egress-lockdown/g' /ops/egress-lockdown.sh > /usr/local/sbin/kit-egress-lockdown
+cp /ops/egress-lockdown.sh /usr/local/sbin/hostkit-egress-lockdown
+chmod 700 /usr/local/sbin/*-egress-lockdown
+echo ROOT_DIR=/srv/p > /etc/kit.conf
+# R29: enabled at boot on ens3, lifted for now (0 rules).
+kit-egress-lockdown on ens3 >/dev/null; kit-egress-lockdown persist ens3 >/dev/null; kit-egress-lockdown off >/dev/null
+bash /ops/rename-names.sh forward /srv/p | grep lockdown
+echo "r29 boot=$(ls /enabled | xargs) rules=$(grep -c egress-lockdown /rules) unit=$(grep -o 'on [a-z0-9]*' /etc/systemd/system/hostkit-egress-lockdown.service)"
+bash /ops/rename-names.sh back /srv/p | grep lockdown
+echo "r29-back boot=$(ls /enabled | xargs)"
+# R32: a partial lockdown (one rule left) is not "on"; on completes it to four.
+iptables -A OUTPUT -o ens3 -m comment --comment kit-egress-lockdown -j DROP
+echo "r32 status=$(kit-egress-lockdown status)"
+kit-egress-lockdown on ens3 >/dev/null; echo "r32 after-on=$(grep -c 'comment kit-egress-lockdown' /rules) status=$(kit-egress-lockdown status)"
+kit-egress-lockdown off >/dev/null; echo "r32 after-off=$(grep -c 'comment kit-egress-lockdown' /rules)"
+touch /fail-reload
+if kit-egress-lockdown persist ens3 > /out-p 2>&1; then echo "r32 persist=ok"; else echo "r32 persist=failed $(cat /out-p)"; fi
+rm /fail-reload
+# R30: only a stack's old wiped marker left (a rebuild from an older backup).
+rm -f /usr/local/sbin/kit-egress-lockdown /etc/systemd/system/kit-* /etc/kit.conf; rm -rf /enabled/*
+mkdir -p /srv/p/stacks/app; touch /srv/p/stacks/app/.kit-wiped
+echo "r30 check=$(bash /ops/rename-names.sh check /srv/p)"
+bash /ops/rename-names.sh forward /srv/p >/dev/null; echo "r30 markers=$(ls -A /srv/p/stacks/app | xargs)"
+"""
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs Docker")
+def test_lifted_lockdowns_partial_rules_and_old_wiped_markers(tmp_path):
+    script = tmp_path / "more.sh"
+    script.write_text(LOCKDOWN_MORE)
+    r = subprocess.run(["docker", "run", "--rm", "-v", f"{HOME / 'ops'}:/ops:ro", "-v", f"{script}:/m.sh:ro",
+                        "ubuntu:24.04", "bash", "/m.sh"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    out = r.stdout
+    assert "now: off, at boot: true" in out                        # R29: carried although lifted
+    assert "r29 boot=hostkit-egress-lockdown.service rules=0 unit=on ens3" in out
+    assert "r29-back boot=kit-egress-lockdown.service" in out
+    assert "r32 status=partial (1 of 4 rules" in out
+    assert "r32 after-on=4 status=on" in out and "r32 after-off=0" in out
+    assert "r32 persist=failed" in out and "will be applied" not in out
+    assert "r30 check=old" in out and "r30 markers=.hostkit-wiped" in out

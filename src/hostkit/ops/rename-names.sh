@@ -58,6 +58,7 @@ old_paths() {
   compgen -G "/etc/systemd/system/$1-*" || true
   [ -e "/etc/systemd/system/netdata.service.d/$1-core.conf" ] && echo "/etc/systemd/system/netdata.service.d/$1-core.conf"
   [ -e "$ROOT/.$1-staging" ] && echo "$ROOT/.$1-staging"
+  compgen -G "$ROOT/stacks/*/.$1-wiped" || true
   stale_overlays "$1"
   return 0
 }
@@ -88,12 +89,18 @@ fi
 
 # -- egress lockdown (rehearsal copies): carried over first, while the old
 # unit still exists, so a run cut short later never loses the boot state.
-# The interface is the one the old rules name.
+# Rules and boot unit are read each on their own: a lockdown can be on now
+# and not at boot, or enabled at boot and lifted for now (0 rules). The
+# interface is the one the old rules (or the old unit) name.
 lockdown_rules="$(iptables -S 2>/dev/null | grep -- "--comment $FROM-egress-lockdown" || true)"
-if [ -n "$lockdown_rules" ]; then
-  lockdown_iface="$(grep -oE -- '-o [^ ]+' <<<"$lockdown_rules" | head -1 | awk '{print $2}')"
-  lockdown_boot=false
-  systemctl is-enabled --quiet "$FROM-egress-lockdown.service" 2>/dev/null && lockdown_boot=true
+lockdown_boot=false boot_iface=""
+if systemctl is-enabled --quiet "$FROM-egress-lockdown.service" 2>/dev/null; then
+  lockdown_boot=true
+  boot_iface="$(sed -nE 's/^ExecStart=[^ ]+ on ([^ ]+).*/\1/p' "/etc/systemd/system/$FROM-egress-lockdown.service" 2>/dev/null | head -1)"
+fi
+if [ -n "$lockdown_rules" ] || $lockdown_boot; then
+  lockdown_iface="$(grep -oE -- '-o [^ ]+' <<<"$lockdown_rules" | head -1 | awk '{print $2}' || true)"
+  lockdown_iface="${lockdown_iface:-${boot_iface:-eth0}}"
   if [ "$MODE" = back ] && [ ! -x /usr/local/sbin/kit-egress-lockdown ] && [ -x /usr/local/sbin/hostkit-egress-lockdown ]; then
     # 0.2.0's script under its own name: this one with the old tag.
     sed 's/hostkit-egress-lockdown/kit-egress-lockdown/g' /usr/local/sbin/hostkit-egress-lockdown \
@@ -101,13 +108,14 @@ if [ -n "$lockdown_rules" ]; then
     chmod 0700 /usr/local/sbin/kit-egress-lockdown
   fi
   if [ -x "/usr/local/sbin/$TO-egress-lockdown" ]; then
-    "/usr/local/sbin/$TO-egress-lockdown" on "${lockdown_iface:-eth0}" >/dev/null
-    $lockdown_boot && "/usr/local/sbin/$TO-egress-lockdown" persist "${lockdown_iface:-eth0}" >/dev/null
+    [ -n "$lockdown_rules" ] && "/usr/local/sbin/$TO-egress-lockdown" on "$lockdown_iface" >/dev/null
+    $lockdown_boot && "/usr/local/sbin/$TO-egress-lockdown" persist "$lockdown_iface" >/dev/null
     while read -r rule; do
+      [ -n "$rule" ] || continue
       # shellcheck disable=SC2086  # the rule's words are iptables arguments
       iptables ${rule/#-A/-D}
     done <<<"$lockdown_rules"
-    log "egress lockdown carried over to $TO-egress-lockdown (${lockdown_iface:-eth0}, at boot: $lockdown_boot)"
+    log "egress lockdown carried over to $TO-egress-lockdown ($lockdown_iface; now: $([ -n "$lockdown_rules" ] && echo on || echo off), at boot: $lockdown_boot)"
   else
     log "egress lockdown kept under $FROM-egress-lockdown: no $TO-egress-lockdown script here"
   fi
