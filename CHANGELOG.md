@@ -38,6 +38,12 @@ back to 0.2.0).
 - `hostkit backup-retag <server-folder>` renames the backup tags in place, per
   host, with the counts before and after (`--dry-run`, `--back`).
 - `ops/rename-names.sh back` for the way back to 0.2.0.
+- Restores and `fetch-logs` read backups made before 0.3.0 too (either tag,
+  either dumps folder); a snapshot without database dumps stops the restore.
+- `hostkit deploy` refuses on a server that still has old names: `hostkit host`
+  renames first and puts the host's units back. An edge from before 0.3.0 is
+  recreated right after its new config is installed; paused apps are
+  recreated without starting. Leftover `kit_*` variables are refused at render.
 
 ## 0.2.0 — 2026-10-31
 
