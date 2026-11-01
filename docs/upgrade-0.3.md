@@ -70,6 +70,15 @@ Each prints nothing (restic: no snapshots). Then `hostkit drift` is clean,
 `systemctl list-timers 'hostkit*'` shows the next runs, every site answers,
 and the next nightly backup succeeds.
 
+## Backups across the change
+
+hostkit 0.3.0 restores every backup: snapshots made before the upgrade
+(tagged `kit-backup`, dumps under `var/lib/kit-backup/staging`) as well as
+its own; `fetch-logs` reads both kinds of log copies. A snapshot that holds no
+database dumps at all stops the restore instead of starting empty databases.
+hostkit 0.2.0 does not read the dumps of snapshots made by 0.3.0: after
+going back to 0.2.0, restore those with 0.3.0.
+
 ## The way back to 0.2.0
 
 In this order (rehearsed on a throwaway server; the apps stay up apart from

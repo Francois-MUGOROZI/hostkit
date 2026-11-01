@@ -632,3 +632,74 @@ def test_create_waits_for_the_machines_address(rebuild_env):
     r = run(env_extra={"HOSTKIT_REBUILD_OUT": str(folder.parent / "out")})
     assert "machine: root@203.0.113.9 port 22" in r.stdout, r.stdout + r.stderr
     assert log.read_text().count("-refresh-only") == 1
+
+
+# -- restoring backups made before 0.3.0 (R19) --------------------------------
+
+def restore_env(tmp_path, staging):
+    """restore-server.sh fetch with restic/docker/hostkit stubbed: the restored
+    snapshot holds <root>/stacks/ORDER and, if given, dumps under `staging`."""
+    root, work, stub = tmp_path / "root", tmp_path / "work", tmp_path / "stub"
+    (root / "infra").mkdir(parents=True)
+    (root / "infra" / "backup.env").write_text("RESTIC_REPOSITORY=/nowhere\n")
+    stub.mkdir()
+    (stub / "restic").write_text(textwrap.dedent(f'''\
+        #!/bin/sh
+        echo "restic $*" >> "{tmp_path}/calls"
+        t=""; prev=""; for a; do [ "$prev" = --target ] && t=$a; prev=$a; done
+        mkdir -p "$t{root}/stacks" && echo services > "$t{root}/stacks/ORDER" && echo kept > "$t{root}/infra-marker"
+        {f'mkdir -p "$t/{staging}/postgres" && echo d > "$t/{staging}/postgres/shop.dump"' if staging else ':'}
+        '''))
+    for name in ("docker", "hostkit"):
+        (stub / name).write_text("#!/bin/sh\nexit 0\n")
+    for p in stub.iterdir():
+        p.chmod(0o755)
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_ROOT_DIR=str(root),
+               HOSTKIT_RESTORE_WORK=str(work))
+    return root, env
+
+
+@pytest.mark.parametrize("staging", ["var/lib/kit-backup/staging", "var/lib/hostkit-backup/staging"])
+def test_restore_reads_dumps_of_snapshots_made_before_and_after_0_3_0(tmp_path, staging):
+    root, env = restore_env(tmp_path, staging)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "fetch", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"dumps from /{staging}" in r.stdout
+    calls = (tmp_path / "calls").read_text()
+    assert "--tag hostkit-backup --tag kit-backup" in calls        # either tag: the newest nightly
+    assert (root / "infra-marker").exists()
+
+
+def test_restore_stops_when_the_snapshot_holds_no_dumps(tmp_path):
+    root, env = restore_env(tmp_path, None)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "fetch", "--host", "h", "--snapshot", "abc"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 1 and "holds no database dumps" in r.stdout
+    assert not (root / "infra-marker").exists()                   # nothing placed
+
+
+def test_fetch_logs_reads_log_copies_made_before_0_3_0(tmp_path):
+    stub, out = tmp_path / "stub", tmp_path / "out"
+    stub.mkdir()
+    (stub / "docker").write_text(textwrap.dedent(f'''\
+        #!/bin/sh
+        # restic in Docker: snapshots lists one copy; restore writes the old layout under /out.
+        echo "docker $*" >> "{tmp_path}/calls"
+        o=""; prev=""; for a; do [ "$prev" = -v ] && case "$a" in *:/out) o=${{a%:/out}};; esac; prev=$a; done
+        case "$*" in
+          *" snapshots "*) echo '[{{"short_id":"s1","time":"2026-10-28T00:40:00Z"}}]' ;;
+          *" restore "*) mkdir -p "$o/.restore/var/log/kit/journal/2026-10-27" && echo x > "$o/.restore/var/log/kit/journal/2026-10-27/00.gz" ;;
+        esac
+        '''))
+    (stub / "docker").chmod(0o755)
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text("".join(f"H_BACKUP_{k}='v'\n" for k in ("REPOSITORY", "REGION", "KEY_ID", "KEY", "RESTIC_PASSWORD")))
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_SECRETS=str(secrets),
+               XDG_CACHE_HOME=str(tmp_path / "cache"))
+    r = subprocess.run(["bash", str(HOME / "ops" / "fetch-logs.sh"), "h", "2026-10-27", "--out", str(out)],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert "--tag hostkit-logs --tag kit-logs" in calls and "--include /var/log/kit/journal/2026-10-27" in calls
+    assert (out / "journal" / "2026-10-27" / "00.gz").exists()

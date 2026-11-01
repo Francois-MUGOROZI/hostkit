@@ -52,7 +52,7 @@ if out=$(env -i PATH="$PATH" HOME=/nonexistent \
     RESTIC_REPOSITORY="${typed[RESTIC_REPOSITORY]}" AWS_DEFAULT_REGION="${typed[AWS_DEFAULT_REGION]}" \
     AWS_ACCESS_KEY_ID="${typed[AWS_ACCESS_KEY_ID]}" AWS_SECRET_ACCESS_KEY="${typed[AWS_SECRET_ACCESS_KEY]}" \
     RESTIC_PASSWORD="${typed[RESTIC_PASSWORD]}" \
-    restic --no-cache snapshots --tag hostkit-backup --latest 1 --compact 2>&1); then
+    restic --no-cache snapshots --tag hostkit-backup --tag kit-backup --latest 1 --compact 2>&1); then
   echo "  OK: they open it. Newest nightly backup:"
   grep -E '^[0-9a-f]{8} ' <<<"$out" | sort -k2,3 | tail -1 | sed 's/^/    /'
 else

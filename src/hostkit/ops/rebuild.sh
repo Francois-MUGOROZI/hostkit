@@ -251,7 +251,7 @@ grep -E "ok=" "$OUT/host.log" | tail -1
 if [ "$MODE" = restore ]; then
   # ------------------------------------------------------------ 5. restore
   step "5. restore $BACKUP_HOST's latest backup"
-  "${ROOT[@]}" "set -a; . $ROOT_DIR/infra/backup.env; set +a; restic snapshots --host $BACKUP_HOST --tag hostkit-backup --latest 1 --compact 2>&1 | tail -3" 2>&1 | q
+  "${ROOT[@]}" "set -a; . $ROOT_DIR/infra/backup.env; set +a; restic snapshots --host $BACKUP_HOST --tag hostkit-backup --tag kit-backup --latest 1 --compact 2>&1 | tail -3" 2>&1 | q
   scp -q -P "$PORT" "$HERE/restore-server.sh" "root@$ADDRESS:/usr/local/sbin/hostkit-restore"
   scp -q -P "$PORT" "$HERE/hostkit.py" "root@$ADDRESS:/usr/local/sbin/hostkit"
   scp -q -P "$PORT" "$HERE/egress-lockdown.sh" "root@$ADDRESS:/usr/local/sbin/hostkit-egress"

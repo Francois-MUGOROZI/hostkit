@@ -23,9 +23,18 @@ set -Eeuo pipefail
 
 ROOT_DIR="${HOSTKIT_ROOT_DIR:-/root}"
 ENV_FILE="$ROOT_DIR/infra/backup.env"
-WORK="/var/lib/hostkit-restore"
+WORK="${HOSTKIT_RESTORE_WORK:-/var/lib/hostkit-restore}"   # overridable for tests
 STACKS="$ROOT_DIR/stacks"
-STAGING="$WORK/var/lib/hostkit-backup/staging"
+# Where the restored snapshot keeps its dumps: hostkit-backup since 0.3.0,
+# kit-backup in snapshots made before (they stay restorable).
+staging_of() {
+  local d
+  for d in "$WORK/var/lib/hostkit-backup/staging" "$WORK/var/lib/kit-backup/staging"; do
+    [ -d "$d" ] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+STAGING="$(staging_of || true)"
 
 log() { echo "hostkit-restore: $*"; }
 trap 'log "FAILED at line $LINENO"' ERR
@@ -77,10 +86,16 @@ fetch() {
   rm -rf "$WORK"; mkdir -p "$WORK"; chmod 700 "$WORK"
   if [ "$snapshot" = "latest" ]; then
     # The nightly backups only: an archive snapshot (other tag) may be newer.
-    restic restore latest --host "$host" --tag hostkit-backup --target "$WORK"
+    # Two --tag options mean either: snapshots made before hostkit 0.3.0 (and
+    # not retagged) carry kit-backup.
+    restic restore latest --host "$host" --tag hostkit-backup --tag kit-backup --target "$WORK"
   else
     restic restore "$snapshot" --target "$WORK"
   fi
+  # A nightly snapshot always holds the dumps folder: without it the
+  # databases would start empty while everything else looks restored.
+  STAGING="$(staging_of)" || { log "snapshot $snapshot holds no database dumps (var/lib/hostkit-backup/staging or var/lib/kit-backup/staging): not a nightly backup; nothing placed"; exit 1; }
+  log "dumps from ${STAGING#"$WORK"}"
 
   log "placing files under $ROOT_DIR"
   local d
@@ -193,6 +208,7 @@ restore_volumes() {
 
 start() {
   [ -d "$WORK" ] || { echo "run fetch first" >&2; exit 2; }
+  [ -n "$STAGING" ] || { log "$WORK holds no database dumps: run fetch again"; exit 1; }
   log "networks"
   hostkit networks
   # External volumes first, filled from the backup before anything that uses
