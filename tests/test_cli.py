@@ -220,10 +220,12 @@ STUBS = {
         echo "$*" >> "$STUB_LOG"
         case "$*" in
           *"state list"*) [ -f "$STUB_DIR/has-machine" ] && echo digitalocean_droplet.server; exit 0 ;;
-          *"output -raw ip"*) echo 203.0.113.9; exit 0 ;;
+          *"output -raw ip"*) if [ -f "$STUB_DIR/no-address-yet" ]; then rm "$STUB_DIR/no-address-yet"; else echo 203.0.113.9; fi; exit 0 ;;
+          *"output -raw user"*) echo root; exit 0 ;;
+          *"output -raw port"*) echo 22; exit 0 ;;
           *"state show"*) printf '    name                 = "%s"\n' "$(cat "$STUB_DIR/machine-name" 2>/dev/null || echo srv)"; exit 0 ;;
           *-refresh-only*) [ -f "$STUB_DIR/deleted-elsewhere" ] && rm -f "$STUB_DIR/has-machine"; exit 0 ;;
-          *" apply "*) echo applied >> "$STUB_LOG"; exit 1 ;;
+          *" apply "*) echo applied >> "$STUB_LOG"; [ -f "$STUB_DIR/apply-works" ] && exit 0; exit 1 ;;
         esac
         exit 0
         '''),
@@ -616,3 +618,17 @@ def test_backup_retag_stops_when_counts_do_not_add_up(tmp_path):
                        env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "counts do not add up" in r.stderr
     assert "final" not in r.stdout                         # stopped at the first tag
+
+
+def test_create_waits_for_the_machines_address(rebuild_env):
+    folder, run, log, stub = rebuild_env
+    (folder.parent / ".gitignore").write_text(".hostkit/\n")
+    (stub / "apply-works").write_text("")
+    (stub / "no-address-yet").write_text("")                     # the first answer has no address
+    (stub / "ssh").write_text("#!/bin/sh\nexit 0\n")
+    (stub / "ansible-playbook").write_text("#!/bin/sh\nexit 1\n")    # stop right after the machine step
+    for name in ("ssh", "ansible-playbook"):
+        (stub / name).chmod(0o755)
+    r = run(env_extra={"HOSTKIT_REBUILD_OUT": str(folder.parent / "out")})
+    assert "machine: root@203.0.113.9 port 22" in r.stdout, r.stdout + r.stderr
+    assert log.read_text().count("-refresh-only") == 1

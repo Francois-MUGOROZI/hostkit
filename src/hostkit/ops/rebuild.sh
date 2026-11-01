@@ -166,7 +166,16 @@ print((c.get("auth-contexts") or {})[sys.argv[1]])' "$HOSTKIT_DO_CONTEXT")"
   fi
   printf '%s\n' "$here" > "$STATE/folder"          # this folder's state from now on
   "${tf[@]}" apply -input=false -auto-approve "${tfvars[@]}" | tail -3
-  ADDRESS="$("${tf[@]}" output -raw ip)"; GIVEN_USER="$("${tf[@]}" output -raw user)"; PORT="$("${tf[@]}" output -raw port)"
+  # The provider can answer before the machine has its address: ask again.
+  ADDRESS="$("${tf[@]}" output -raw ip)"
+  for _ in $(seq 1 12); do
+    [ -n "$ADDRESS" ] && break
+    sleep 5
+    "${tf[@]}" apply -refresh-only -input=false -auto-approve "${tfvars[@]}" >/dev/null
+    ADDRESS="$("${tf[@]}" output -raw ip)"
+  done
+  [ -n "$ADDRESS" ] || { echo "the machine has no address yet: run again with --address <ip> (see the provider's console)" >&2; exit 1; }
+  GIVEN_USER="$("${tf[@]}" output -raw user)"; PORT="$("${tf[@]}" output -raw port)"
 fi
 step "   machine: $GIVEN_USER@$ADDRESS port $PORT"
 SSH=(ssh -p "$PORT" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
