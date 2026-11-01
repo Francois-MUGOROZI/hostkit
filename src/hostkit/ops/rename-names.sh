@@ -58,16 +58,30 @@ old_paths() {
   compgen -G "/etc/systemd/system/$1-*" || true
   [ -e "/etc/systemd/system/netdata.service.d/$1-core.conf" ] && echo "/etc/systemd/system/netdata.service.d/$1-core.conf"
   [ -e "$ROOT/.$1-staging" ] && echo "$ROOT/.$1-staging"
+  stale_overlays "$1"
   return 0
 }
 
+# A stack's overlay under one name that its .env no longer names (the deploy
+# of the other version installed the other overlay and .env).
+stale_overlays() {
+  local d
+  for d in "$ROOT"/stacks/*/; do
+    [ -e "$d$1.yml" ] && [ -e "$d.env" ] && ! grep -qE "(^|[:=])$1\.yml(:|$)" "$d.env" && echo "$d$1.yml"
+  done
+  return 0
+}
+
+# The old egress chain can outlive every old file (the way back keeps
+# HOSTKIT-EGRESS until 0.2.0's host setup has built KIT-EGRESS again).
+old_chain() { iptables -n -L "$(tr a-z A-Z <<<"$1")-EGRESS" >/dev/null 2>&1; }
+
 if [ "$MODE" = check ]; then
-  if [ -n "$(old_paths kit)" ]; then echo old; else echo none; fi
+  if [ -n "$(old_paths kit)" ] || old_chain kit; then echo old; else echo none; fi
   exit 0
 fi
-# Only a prefix of the target's own name is not an old path: kit-* also
-# matches nothing of hostkit-*, so the two lists never overlap.
-if [ -z "$(old_paths "$FROM")" ]; then
+# kit-* matches nothing of hostkit-*: the two lists never overlap.
+if [ -z "$(old_paths "$FROM")" ] && ! old_chain "$FROM"; then
   log "nothing to rename ($FROM -> $TO)"
   exit 0
 fi
@@ -107,6 +121,7 @@ if [ -e "/etc/$FROM.conf" ]; then
   log "/etc/$FROM.conf -> /etc/$TO.conf"
 fi
 rm -rf "$ROOT/.$FROM-staging"
+for o in $(stale_overlays "$FROM"); do rm -f "$o"; log "$o removed (its stack runs on $TO.yml)"; done
 for w in "$ROOT"/stacks/*/".$FROM-wiped"; do
   [ -e "$w" ] && mv "$w" "$(dirname "$w")/.$TO-wiped" && log "$w -> .$TO-wiped"
 done

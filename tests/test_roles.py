@@ -52,7 +52,16 @@ echo "systemctl $*" >> /calls
 case "$1" in list-unit-files) case "$*" in *kit-*) [ -e /etc/systemd/system/kit-backup.timer ] && echo "kit-backup.timer enabled";; esac ;; is-enabled) exit 1 ;; esac
 exit 0
 S
-printf '#!/bin/sh\necho "iptables $*" >> /calls\ncase "$*" in "-n -L "*) exit 1;; esac\nexit 0\n' > /stub/iptables
+cat > /stub/iptables <<'S'
+#!/bin/sh
+# Chains are files /chain-<name>: -L tells whether one exists, -X deletes it.
+echo "iptables $*" >> /calls
+case "$1 $2" in "-n -L") [ -e "/chain-$3" ]; exit $? ;; esac
+[ "$1" = -X ] && rm -f "/chain-$2"
+[ "$1" = -D ] && exit 1        # no (more) such rule, as iptables answers
+exit 0
+S
+printf '#!/bin/sh\necho "default via 10.0.0.1 dev eth0"\n' > /stub/ip
 chmod +x /stub/*; export PATH=/stub:$PATH
 echo ROOT_DIR=/srv/p > /etc/kit.conf; echo conf > /etc/kit-backup/backup.conf
 echo 2026-10-31 > /var/lib/kit-backup/last-success; echo log > /var/log/kit/journal/x
@@ -72,6 +81,15 @@ cat /out2
 bash $S back /srv/p > /out3
 echo "check3=$(bash $S check /srv/p)"
 echo "back-last=$(cat /var/lib/kit-backup/last-success)"
+# The way back once 0.2.0's host setup and deploy are done: KIT-EGRESS rebuilt,
+# the stack's .env names kit.yml again, hostkit.yml is left over.
+touch /chain-HOSTKIT-EGRESS /chain-KIT-EGRESS
+echo "COMPOSE_FILE=compose.yml:kit.yml" > /srv/p/stacks/app/.env
+echo s > /srv/p/stacks/app/kit.yml; echo s > /srv/p/stacks/app/hostkit.yml
+echo "check4=$(bash $S check /srv/p)"
+bash $S back /srv/p | grep -E "EGRESS|removed"
+echo "chains: $(ls / | grep chain- | tr '\n' ' ')"
+echo "overlays: $(ls /srv/p/stacks/app/ | grep yml | tr '\n' ' ')"
 """
 
 
@@ -92,3 +110,7 @@ def test_rename_script_moves_everything_once_and_back(tmp_path):
     assert "last=2026-10-31 marker=ROOT_DIR=/srv/p" in out
     assert "rename: nothing to rename (kit -> hostkit)" in out          # the second run
     assert "back-last=2026-10-31" in out
+    assert "rename: HOSTKIT-EGRESS removed (KIT-EGRESS in place)" in out
+    assert "chains: chain-KIT-EGRESS" in out
+    assert "/srv/p/stacks/app/hostkit.yml removed (its stack runs on kit.yml)" in out
+    assert "overlays: kit.yml" in out

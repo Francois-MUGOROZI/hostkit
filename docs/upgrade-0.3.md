@@ -72,14 +72,24 @@ and the next nightly backup succeeds.
 
 ## The way back to 0.2.0
 
-1. On the server, as root, with this release's script:
-   `scp "$(hostkit path)/ops/rename-names.sh" root@<server>: && ssh root@<server> bash rename-names.sh back <root_dir>`
-   (units stopped and removed, folders, files and marker moved back).
-2. The server folder back to the commit before the upgrade (`kit:` key,
-   `hostkit_version: "0.2.0"`), then with 0.2.0:
-   `uvx --from git+ssh://…/hostkit@v0.2.0 hostkit host <server-folder>` and
-   `… hostkit deploy <server-folder>` (containers recreated with the old labels).
-3. `ssh root@<server> bash rename-names.sh back <root_dir>` once more: it
-   removes the `HOSTKIT-EGRESS` chain now that `KIT-EGRESS` is back.
-4. If the backup tags were renamed: `hostkit backup-retag <server-folder> --back`
-   with 0.3.0 before step 2 (it needs this release).
+In this order (rehearsed on a throwaway server; the apps stay up apart from
+the containers' recreation in step 4):
+
+1. With 0.3.0, if the backup tags were renamed:
+   `hostkit backup-retag <server-folder> --back`.
+2. On the server, with this release's script, the names back to `kit`:
+   `scp "$(hostkit path)/ops/rename-names.sh" root@<server>:` then
+   `ssh root@<server> bash rename-names.sh back <root_dir>`.
+3. The server folder back to 0.2.0 with `git revert <upgrade commit>` (`kit:`
+   key, `hostkit_version: "0.2.0"`, the 0.2.0 render). A
+   `git checkout <commit> -- <folder>` would leave the newer rendered files
+   (`hostkit.yml`, `logrotate/hostkit-nginx`) behind, and the deploy refuses.
+   Then, with 0.2.0 (`uvx --from git+ssh://…/hostkit@v0.2.0 hostkit …`):
+   `hostkit host <server-folder>`.
+4. With 0.2.0: `hostkit deploy <server-folder>` (every container recreated
+   with the old labels).
+5. `ssh root@<server> bash rename-names.sh back <root_dir>` once more: it
+   removes the `HOSTKIT-EGRESS` chain now that `KIT-EGRESS` is back, and the
+   stacks' `hostkit.yml` files their `.env` no longer names.
+6. With 0.2.0: `hostkit deploy <server-folder>` once more: nothing restarts;
+   it records the cleaned state, so `kit drift` is clean.
