@@ -2,6 +2,10 @@
 
   uv run pytest
 """
+import shutil
+import subprocess
+
+import pytest
 import yaml
 
 from hostkit import HOME
@@ -28,3 +32,63 @@ def test_the_certificate_check_is_removed_outside_certs_mode():
     remove = next(t for t in tasks("security") if t.get("name") == "Remove it")
     assert remove["ansible.builtin.file"] == {"path": "/etc/systemd/system/hostkit-security-certs.timer", "state": "absent"}
     assert "'certs' not in security_timers" in remove["when"]
+
+
+def test_host_and_deploy_rename_first_whatever_the_tags():
+    for pb in ("host.yml", "deploy.yml"):
+        plays = yaml.safe_load((HOME / "ansible" / pb).read_text())
+        assert plays[0].get("ansible.builtin.import_playbook") == "rename.yml", pb
+    rename = yaml.safe_load((HOME / "ansible" / "rename.yml").read_text())
+    assert rename[0]["tags"] == ["always"]
+
+
+SANDBOX = r"""
+set -e
+mkdir -p /stub /etc/kit-backup /var/lib/kit-backup /var/log/kit/journal /usr/local/sbin /etc/logrotate.d \
+  /etc/systemd/system/timers.target.wants /etc/systemd/system/netdata.service.d /srv/p/.kit-staging /srv/p/stacks/app
+cat > /stub/systemctl <<'S'
+#!/bin/sh
+echo "systemctl $*" >> /calls
+case "$1" in list-unit-files) case "$*" in *kit-*) [ -e /etc/systemd/system/kit-backup.timer ] && echo "kit-backup.timer enabled";; esac ;; is-enabled) exit 1 ;; esac
+exit 0
+S
+printf '#!/bin/sh\necho "iptables $*" >> /calls\ncase "$*" in "-n -L "*) exit 1;; esac\nexit 0\n' > /stub/iptables
+chmod +x /stub/*; export PATH=/stub:$PATH
+echo ROOT_DIR=/srv/p > /etc/kit.conf; echo conf > /etc/kit-backup/backup.conf
+echo 2026-10-31 > /var/lib/kit-backup/last-success; echo log > /var/log/kit/journal/x
+echo old > /usr/local/sbin/kit; echo old > /usr/local/sbin/kit-backup
+echo unit > /etc/systemd/system/kit-backup.timer
+ln -s /etc/systemd/system/kit-backup.timer /etc/systemd/system/timers.target.wants/kit-backup.timer
+echo dropin > /etc/systemd/system/netdata.service.d/kit-core.conf; echo rot > /etc/logrotate.d/kit-nginx
+touch /srv/p/stacks/app/.kit-wiped
+S=/ops/rename-names.sh
+echo "check1=$(bash $S check /srv/p)"
+bash $S forward /srv/p > /out1
+echo "check2=$(bash $S check /srv/p)"
+bash $S forward /srv/p > /out2
+find /etc /var/lib /var/log /usr/local/sbin /srv/p -name '*kit*' -not -path '/var/lib/dpkg/*' 2>/dev/null | sort
+echo "last=$(cat /var/lib/hostkit-backup/last-success) marker=$(cat /etc/hostkit.conf)"
+cat /out2
+bash $S back /srv/p > /out3
+echo "check3=$(bash $S check /srv/p)"
+echo "back-last=$(cat /var/lib/kit-backup/last-success)"
+"""
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs Docker")
+def test_rename_script_moves_everything_once_and_back(tmp_path):
+    script = tmp_path / "sandbox.sh"
+    script.write_text(SANDBOX)
+    r = subprocess.run(["docker", "run", "--rm", "-v", f"{HOME / 'ops'}:/ops:ro", "-v", f"{script}:/sandbox.sh:ro",
+                        "ubuntu:24.04", "bash", "/sandbox.sh"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    out = r.stdout
+    assert "check1=old" in out and "check2=none" in out and "check3=old" in out
+    after = [ln for ln in out.splitlines() if ln.startswith("/")]
+    # Every kit name gone (units, drop-in, wants link, commands, staging), the
+    # rest moved under its hostkit name with its content.
+    assert sorted(after) == ["/etc/hostkit-backup", "/etc/hostkit.conf", "/etc/logrotate.d/hostkit-nginx",
+                             "/srv/p/stacks/app/.hostkit-wiped", "/var/lib/hostkit-backup", "/var/log/hostkit"], after
+    assert "last=2026-10-31 marker=ROOT_DIR=/srv/p" in out
+    assert "rename: nothing to rename (kit -> hostkit)" in out          # the second run
+    assert "back-last=2026-10-31" in out

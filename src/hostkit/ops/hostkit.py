@@ -1226,6 +1226,14 @@ def cmd_install(a):
             os.replace(tmp, dst)
     for c in changed:
         print(f"{'would change' if a.dry_run else 'changed'}: {c}")
+    # A stack rendered before hostkit 0.3.0 named its overlay kit.yml; the new
+    # .env names hostkit.yml, so the old file goes once both are in place.
+    for s in sorted(os.listdir(STACKS)) if os.path.isdir(STACKS) else []:
+        legacy = os.path.join(STACKS, s, "kit.yml")
+        if os.path.exists(legacy) and os.path.exists(os.path.join(STACKS, s, "hostkit.yml")):
+            print(f"{'would remove' if a.dry_run else 'removed'}: {legacy} (renamed hostkit.yml)")
+            if not a.dry_run:
+                os.remove(legacy)
     if nginx_changed or new_certs:
         if a.dry_run:
             for f in sorted(set(before) | set(after)):

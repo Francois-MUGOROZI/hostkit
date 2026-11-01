@@ -5,6 +5,9 @@
 #   hostkit_pull=always        pull newer images for floating tags (default: missing)
 #   hostkit_start=false        copy files only, start nothing
 # Refuses when <server-folder>/rendered is not what the settings produce.
+- name: Rename from kit first (servers set up before hostkit 0.3.0)
+  ansible.builtin.import_playbook: rename.yml
+
 - name: Deploy
   hosts: all
   gather_facts: false

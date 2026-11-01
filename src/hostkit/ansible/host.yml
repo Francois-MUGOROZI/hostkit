@@ -1,5 +1,8 @@
 # Host-level setup for every server in the chosen inventory:
 #   hostkit host <server-folder> [--check --diff] [--tags <role>]
+- name: Rename from kit first (servers set up before hostkit 0.3.0)
+  ansible.builtin.import_playbook: rename.yml
+
 - name: Host baseline
   hosts: all
   gather_facts: true

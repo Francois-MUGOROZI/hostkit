@@ -35,9 +35,12 @@
         gather_subset: [min, hardware, mounts]
 
     - name: Is it already a hostkit server?
-      ansible.builtin.stat:
-        path: /etc/hostkit.conf
-      register: bootstrap_ours
+      # /etc/kit.conf: a server set up before hostkit 0.3.0.
+      ansible.builtin.command:
+        argv: [test, -e, /etc/hostkit.conf, -o, -e, /etc/kit.conf]
+      register: bootstrap_marker
+      changed_when: false
+      failed_when: false
 
     - name: What is already on it
       ansible.builtin.shell: |
@@ -56,7 +59,7 @@
         executable: /bin/bash
       register: bootstrap_found
       changed_when: false
-      when: not bootstrap_ours.stat.exists
+      when: bootstrap_marker.rc != 0
 
     - name: Check the contract (nothing has been changed yet)
       ansible.builtin.assert:
@@ -80,7 +83,7 @@
              + (bootstrap_found.stdout_lines | select('match', '^listening: \\S') | list)
              + (bootstrap_found.stdout_lines | select('match', '^containers: [1-9]') | list)
              + (bootstrap_found.stdout_lines | select('match', '^package: ') | list) }}
-      when: not bootstrap_ours.stat.exists
+      when: bootstrap_marker.rc != 0
 
     - name: Admin keys are set (password login is about to be turned off)
       ansible.builtin.assert:

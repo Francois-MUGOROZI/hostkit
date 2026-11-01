@@ -361,3 +361,18 @@ def test_a_failing_staged_test_installs_nothing_not_even_the_edge_compose(switch
     assert "nothing installed" in str(e.value)
     assert (switch.stacks / "edge" / "compose.yml").read_text() == CADDY_EDGE
     assert (switch.root / "config" / "edge" / "nginx" / "nginx.conf").read_text() == "CADDY MODE"
+
+
+
+def test_a_stacks_old_overlay_goes_once_the_new_one_is_installed(switch, monkeypatch):
+    (switch.bundle / "stacks" / "edge" / "compose.yml").write_text(CADDY_EDGE)
+    (switch.bundle / "stacks" / "shop").mkdir()
+    (switch.bundle / "stacks" / "shop" / "hostkit.yml").write_text("services: {}\n")
+    (switch.stacks / "shop").mkdir()
+    (switch.stacks / "shop" / "kit.yml").write_text("services: {}\n")
+    (switch.stacks / "other").mkdir()
+    (switch.stacks / "other" / "kit.yml").write_text("services: {}\n")      # no hostkit.yml: kept
+    docker_stub(monkeypatch, switch.events)
+    ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert not (switch.stacks / "shop" / "kit.yml").exists() and (switch.stacks / "shop" / "hostkit.yml").exists()
+    assert (switch.stacks / "other" / "kit.yml").exists()
