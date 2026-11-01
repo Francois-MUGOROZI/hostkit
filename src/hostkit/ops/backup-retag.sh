@@ -25,8 +25,14 @@ set -euo pipefail
 retag() {
   local host="$1" from="$2" to="$3" dry="$4" t old new b_old b_new a_old a_new
   count() {
-    restic snapshots --no-lock --host "$host" --tag "$1" --json 2>/dev/null \
-      | python3 -c 'import json, sys; print(len(json.load(sys.stdin) or []))'
+    local out err
+    err="$(mktemp)"
+    if ! out="$(restic snapshots --no-lock --host "$host" --tag "$1" --json 2>"$err")"; then
+      echo "backup-retag: restic snapshots failed: $(tail -3 "$err")" >&2
+      rm -f "$err"; return 1
+    fi
+    rm -f "$err"
+    printf '%s' "$out" | python3 -c 'import json, sys; print(len(json.load(sys.stdin) or []))'
   }
   for t in backup final logs; do
     old="$from-$t" new="$to-$t"

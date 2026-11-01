@@ -389,3 +389,31 @@ def test_an_edge_from_before_0_3_0_is_recreated_not_reloaded(switch, monkeypatch
     assert not any(e[0] == "run" and "reload" in e[1] for e in switch.events if isinstance(e, tuple))
     ups = [e for e in switch.events if isinstance(e, tuple) and e[0] == "compose" and e[2] == "up"]
     assert len(ups) == 1 and ups[0][3] == new
+
+
+def test_a_paused_app_is_brought_to_the_new_config_without_starting(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ops, "STACKS", str(tmp_path))
+    for s in ("shop", "blog", "old"):
+        (tmp_path / s).mkdir()
+    monkeypatch.setattr(ops, "state", lambda s: {"shop": "paused", "blog": "running", "old": "down"}[s])
+    monkeypatch.setattr(ops, "compose", lambda s, *a, **k: calls.append((s, a)) or types.SimpleNamespace(returncode=0, stderr=""))
+    monkeypatch.setattr(ops, "wait_healthy", lambda s, t: True)
+    monkeypatch.setattr(ops, "record_images", lambda s: {})
+    monkeypatch.setattr(ops, "prune_images", lambda *a, **k: None)
+    monkeypatch.setattr(ops, "moving_refs", lambda s: {})
+    with pytest.raises(SystemExit) as e:
+        ops.cmd_up(types.SimpleNamespace(stacks=["shop", "blog", "old"], pull="missing", timeout=5))
+    assert e.value.code == 0
+    assert ("shop", ("up", "--no-start", "--remove-orphans", "--pull", "never")) in calls
+    assert [c for c in calls if c[0] == "old"] == []                       # down: nothing created
+    assert any(c[0] == "blog" and c[1][:2] == ("up", "-d") for c in calls)
+
+
+def test_a_stack_installed_before_0_3_0_keeps_its_state(tmp_path):
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / ".env").write_text("COMPOSE_FILE=compose.yml:kit.yml\nKIT_STATE=down\n")
+    (tmp_path / "new").mkdir()
+    (tmp_path / "new" / ".env").write_text("HOSTKIT_STATE=paused\n")
+    assert ops.state("old", base=str(tmp_path)) == "down"      # not read as running (no data deletion asked)
+    assert ops.state("new", base=str(tmp_path)) == "paused"

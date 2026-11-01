@@ -7,6 +7,13 @@
       {{ inventory_hostname }}'s settings still use the key `kit:`: rename it to `hostkit:`
       in the server folder's host_vars (hostkit 0.3.0 renamed it; the values stay the same).
   when: kit is defined
+
+- name: Variables are `hostkit_*` (they were `kit_*` before hostkit 0.3.0)
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s settings still name {{ query('ansible.builtin.varnames', '^kit_') | join(', ') }}:
+      rename each to hostkit_… (hostkit 0.3.0 renamed them; the old names are ignored).
+  when: query('ansible.builtin.varnames', '^kit_') | length > 0
 - name: Load the platform defaults
   ansible.builtin.include_vars:
     file: "{{ playbook_dir }}/../defaults.yml"

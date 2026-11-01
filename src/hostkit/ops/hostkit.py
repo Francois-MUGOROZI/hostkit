@@ -231,6 +231,12 @@ def cmd_up(a):
     for s in stacks:
         if not os.path.isdir(os.path.join(STACKS, s)):
             sys.exit(f"hostkit: no stack {s} in {STACKS}")
+        if state(s) == "paused":
+            # Kept stopped, but brought to the current config (labels and
+            # all), so nothing on the server keeps an old definition.
+            r = compose(s, "up", "--no-start", "--remove-orphans", "--pull", "never", check=False)
+            log(f"{s}: state paused (app.yml), containers {'updated, ' if r.returncode == 0 else ''}not started")
+            continue
         if state(s) != "running":
             log(f"{s}: state {state(s)} (app.yml), not started")
             continue
@@ -299,7 +305,10 @@ WIPED = ".hostkit-wiped"   # in a stack folder: its data was emptied for state d
 
 
 def state(stack, base=None):
-    return env_file(os.path.join(base or STACKS, stack, ".env")).get("HOSTKIT_STATE") or "running"
+    env = env_file(os.path.join(base or STACKS, stack, ".env"))
+    # KIT_STATE: a stack installed before hostkit 0.3.0 (the deploy that
+    # renames it compares the old state with the new).
+    return env.get("HOSTKIT_STATE") or env.get("KIT_STATE") or "running"
 
 
 def running_containers(stack):

@@ -703,3 +703,25 @@ def test_fetch_logs_reads_log_copies_made_before_0_3_0(tmp_path):
     calls = (tmp_path / "calls").read_text()
     assert "--tag hostkit-logs --tag kit-logs" in calls and "--include /var/log/kit/journal/2026-10-27" in calls
     assert (out / "journal" / "2026-10-27" / "00.gz").exists()
+
+
+def test_old_kit_variables_are_refused_with_the_rename_to_make(tmp_path):
+    folder = tmp_path / "hello"
+    shutil.copytree(EXAMPLE, folder)
+    settings = folder / "host_vars" / "my-server.yml"
+    settings.write_text(settings.read_text() + "\nkit_images_keep_previous: 2\n")
+    r = subprocess.run([sys.executable, "-c", "from hostkit.cli import main; main()", "render", str(folder)],
+                       env=cli.child_env(__version__), capture_output=True, text=True)
+    assert r.returncode != 0 and "still name kit_images_keep_previous: rename each to hostkit_" in r.stdout
+
+
+def test_backup_retag_shows_restics_error(tmp_path):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "restic").write_text("#!/bin/sh\necho 'Fatal: wrong password or no key found' >&2\nexit 1\n")
+    (stub / "restic").chmod(0o755)
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}")
+    r = subprocess.run(["bash", str(HOME / "ops" / "backup-retag.sh"), "--here", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "restic snapshots failed: Fatal: wrong password" in r.stderr
+    assert "Traceback" not in r.stderr
