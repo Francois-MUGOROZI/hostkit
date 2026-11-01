@@ -574,3 +574,45 @@ def test_an_old_kit_settings_key_is_refused_with_the_rename_to_make(tmp_path):
                        env=cli.child_env(__version__), capture_output=True, text=True)
     assert r.returncode != 0
     assert "still use the key `kit:`: rename it to `hostkit:`" in r.stdout
+
+
+RESTIC_STUB = r"""#!/bin/sh
+# A repository of counts per tag (STUB_DIR/<tag>); `tag` moves them, losing
+# one when STUB_DIR/lose exists.
+for a; do last=$a; done
+case "$1" in
+  snapshots) t=""; prev=""; for a; do [ "$prev" = --tag ] && t=$a; prev=$a; done
+             n=$(cat "$STUB_DIR/$t" 2>/dev/null || echo 0); python3 -c "import json; print(json.dumps([{}]*$n))" ;;
+  tag) old=""; new=""; prev=""; for a; do [ "$prev" = --tag ] && old=$a; [ "$prev" = --add ] && new=$a; prev=$a; done
+       o=$(cat "$STUB_DIR/$old" 2>/dev/null || echo 0); n=$(cat "$STUB_DIR/$new" 2>/dev/null || echo 0)
+       [ -e "$STUB_DIR/lose" ] && o=$((o - 1)); echo $((n + o)) > "$STUB_DIR/$new"; echo 0 > "$STUB_DIR/$old" ;;
+esac
+"""
+
+
+def retag_env(tmp_path, counts, lose=False):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "restic").write_text(RESTIC_STUB)
+    (stub / "restic").chmod(0o755)
+    for tag, n in counts.items():
+        (stub / tag).write_text(str(n))
+    if lose:
+        (stub / "lose").write_text("")
+    return dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", STUB_DIR=str(stub))
+
+
+def test_backup_retag_moves_every_tag_and_adds_up(tmp_path):
+    env = retag_env(tmp_path, {"kit-backup": 3, "hostkit-backup": 1, "kit-final": 1, "kit-logs": 2})
+    r = subprocess.run(["bash", str(HOME / "ops" / "backup-retag.sh"), "--here", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "after:  kit-backup=0 hostkit-backup=4" in r.stdout and "after:  kit-logs=0 hostkit-logs=2" in r.stdout
+
+
+def test_backup_retag_stops_when_counts_do_not_add_up(tmp_path):
+    env = retag_env(tmp_path, {"kit-backup": 3, "kit-final": 1}, lose=True)
+    r = subprocess.run(["bash", str(HOME / "ops" / "backup-retag.sh"), "--here", "--host", "h"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "counts do not add up" in r.stderr
+    assert "final" not in r.stdout                         # stopped at the first tag
