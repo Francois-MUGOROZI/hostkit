@@ -59,10 +59,10 @@ On the server, nothing may still carry the old name:
 find /etc /var /usr/local -xdev \( -path /var/lib/docker -o -path /var/lib/containerd \) -prune -o \
   \( -name kit -o -name 'kit-*' -o -name 'kit.*' -o -name kit-core.conf \) -print
 find <root_dir> -xdev \( -path '<root_dir>/apps' \) -prune -o \( -name kit -o -name 'kit-*' -o -name 'kit.*' -o -name '.kit-*' \) -print
-grep -l 'kit\.yml\|KIT_' <root_dir>/stacks/*/.env
+grep -lE '(^|[^a-z])kit\.yml|(^|[^A-Z_])KIT_' <root_dir>/stacks/*/.env
 systemctl list-unit-files 'kit*'
-iptables -S | grep -i ' kit-\|KIT-'
-docker ps -a --format '{{.Names}} {{.Labels}}' | grep -E '(^|,)kit\.'
+iptables -S | grep -E '(^|[^A-Z])KIT-|(^|[^a-z])kit-'
+docker ps -a --format '{{.Names}} {{.Labels}}' | grep -E '(^| |,)kit\.'
 restic snapshots --host <backup host> --tag kit-backup,kit-final,kit-logs --compact   # after backup-retag
 ```
 

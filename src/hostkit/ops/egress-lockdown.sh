@@ -46,7 +46,9 @@ case "${1:-}" in
     if active; then echo "on"; else echo "off"; fi
     ;;
   persist)
-    install -m 0700 "$(readlink -f "$0")" /usr/local/sbin/hostkit-egress-lockdown
+    # Already in place when run from there (e.g. by the 0.3.0 rename).
+    self="$(readlink -f "$0")"
+    [ "$self" = /usr/local/sbin/hostkit-egress-lockdown ] || install -m 0700 "$self" /usr/local/sbin/hostkit-egress-lockdown
     cat > /etc/systemd/system/hostkit-egress-lockdown.service <<UNIT
 [Unit]
 Description=Cut this rehearsal copy off from the internet before Docker starts
