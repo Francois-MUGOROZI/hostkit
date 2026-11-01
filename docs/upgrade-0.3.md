@@ -1,0 +1,85 @@
+# Upgrading to 0.3.0: one name everywhere
+
+hostkit 0.3.0 renames everything it puts on a server from `kit` to
+`hostkit`: the server command (`/usr/local/sbin/hostkit`), scripts, systemd
+units, folders, the firewall chain, container labels and backup tags. The
+settings key and variables in your server folder change with it. Nothing else
+changes: the same files are rendered under their new names.
+
+On the server the command is now `hostkit` too (`hostkit status`,
+`hostkit drift`, `hostkit up`…): the same name as the command on your
+machine, run there over SSH.
+
+## 1. The server folder
+
+- Install 0.3.0 (`uv tool install git+ssh://…/hostkit@v0.3.0`).
+- In `host_vars/<host>.yml`:
+  - the settings key `kit:` becomes `hostkit:` (the values stay as they are;
+    `hostkit render` stops with a message while the old key is there);
+  - `hostkit_version: "0.3.0"`;
+  - variables named `kit_*` become `hostkit_*` (for example
+    `kit_images_keep_previous`, `kit_drift_timer_enabled`).
+- On your machine: `KIT_*` environment variables become `HOSTKIT_*`
+  (`HOSTKIT_DO_CONTEXT`, `HOSTKIT_CHECK_HOSTS`…), `-e kit_stacks=…` becomes
+  `-e hostkit_stacks=…`, and throwaway droplets are tagged `hostkit-ephemeral`.
+- `hostkit render <server-folder>`, read the diff (names and comments only:
+  `kit.yml` becomes `hostkit.yml`, `kit.role` becomes `hostkit.role`,
+  `logrotate/kit-nginx` becomes `logrotate/hostkit-nginx`), commit.
+
+## 2. The window
+
+Pick a time outside the nightly backup, the hourly log copy and the monthly
+update window. Every container is recreated once (their labels change), so
+plan for the restart of each app; MSSQL and MongoDB stop cleanly through the
+usual wrapper.
+
+1. Preview, which changes nothing: `hostkit host <server-folder> --check --diff`
+   and `hostkit deploy <server-folder> --check --diff`. Both report "this
+   server still uses kit-* names".
+2. `hostkit host <server-folder>`: the rename runs first (old units stopped
+   and removed, folders moved with their contents, the firewall's new chain
+   built before the old one is removed, the marker and the server command
+   replaced), then the host roles install everything under the new names.
+3. Right after: `hostkit deploy <server-folder>`: the stacks get their new
+   overlay (`hostkit.yml`) and labels, and every container is recreated in
+   the usual order (services, apps, edge).
+4. `hostkit backup-retag <server-folder>`: the backup tags `kit-backup`,
+   `kit-final` and `kit-logs` become `hostkit-*` for this server's backup
+   host, with the counts per tag before and after (it stops if they differ).
+   `--dry-run` shows the counts only.
+
+Whichever of `host` and `deploy` runs first does the rename; the other finds
+nothing left to rename.
+
+## 3. Checks
+
+On the server, nothing may still carry the old name:
+
+```bash
+find /etc /var /usr/local -xdev \( -path /var/lib/docker -o -path /var/lib/containerd \) -prune -o \
+  \( -name kit -o -name 'kit-*' -o -name 'kit.*' -o -name kit-core.conf \) -print
+find <root_dir> -xdev \( -path '<root_dir>/apps' \) -prune -o \( -name kit -o -name 'kit-*' -o -name 'kit.*' -o -name '.kit-*' \) -print
+grep -l 'kit\.yml\|KIT_' <root_dir>/stacks/*/.env
+systemctl list-unit-files 'kit*'
+iptables -S | grep -i ' kit-\|KIT-'
+docker ps -a --format '{{.Names}} {{.Labels}}' | grep -E '(^|,)kit\.'
+restic snapshots --host <backup host> --tag kit-backup,kit-final,kit-logs --compact   # after backup-retag
+```
+
+Each prints nothing (restic: no snapshots). Then `hostkit drift` is clean,
+`systemctl list-timers 'hostkit*'` shows the next runs, every site answers,
+and the next nightly backup succeeds.
+
+## The way back to 0.2.0
+
+1. On the server, as root, with this release's script:
+   `scp "$(hostkit path)/ops/rename-names.sh" root@<server>: && ssh root@<server> bash rename-names.sh back <root_dir>`
+   (units stopped and removed, folders, files and marker moved back).
+2. The server folder back to the commit before the upgrade (`kit:` key,
+   `hostkit_version: "0.2.0"`), then with 0.2.0:
+   `uvx --from git+ssh://…/hostkit@v0.2.0 hostkit host <server-folder>` and
+   `… hostkit deploy <server-folder>` (containers recreated with the old labels).
+3. `ssh root@<server> bash rename-names.sh back <root_dir>` once more: it
+   removes the `HOSTKIT-EGRESS` chain now that `KIT-EGRESS` is back.
+4. If the backup tags were renamed: `hostkit backup-retag <server-folder> --back`
+   with 0.3.0 before step 2 (it needs this release).

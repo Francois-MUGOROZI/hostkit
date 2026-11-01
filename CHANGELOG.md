@@ -4,6 +4,41 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.3.0 — 2026-11-01
+
+One name everywhere: what hostkit puts on a server is called `hostkit` too.
+Upgrading a server: [docs/upgrade-0.3.md](docs/upgrade-0.3.md) (with the way
+back to 0.2.0).
+
+### Changed
+- On the server: the command `/usr/local/sbin/kit` is `/usr/local/sbin/hostkit`;
+  the `kit-*` scripts, units, timers and drop-ins are `hostkit-*`;
+  `/etc/kit.conf` is `/etc/hostkit.conf`; `/etc/kit-*`, `/var/lib/kit*`,
+  `/var/cache/kit-*`, `/var/log/kit` and `/usr/local/lib/kit-security` are
+  `hostkit` folders; the firewall chain `KIT-EGRESS` is `HOSTKIT-EGRESS`;
+  container labels `kit.app`, `kit.role`, `kit.mounted-images` are
+  `hostkit.*`; each stack's overlay `kit.yml` is `hostkit.yml` (`KIT_STATE`
+  is `HOSTKIT_STATE`); backup tags `kit-backup`, `kit-final`, `kit-logs` are
+  `hostkit-*`; Netdata alarms `kit_*` are `hostkit_*`.
+- In the server folder: the settings key `kit:` is `hostkit:` (render stops
+  with a message while the old key is there); `kit_*` variables are
+  `hostkit_*` (`-e hostkit_stacks=…`).
+- On your machine: `KIT_*` environment variables are `HOSTKIT_*`; throwaway
+  droplets are tagged `hostkit-ephemeral`.
+- Comments in rendered files name hostkit's own paths (`hostkit render`,
+  hostkit's `defaults.yml`) instead of the layout hostkit came from.
+
+### Added
+- The rename runs by itself, first, in `hostkit host` and `hostkit deploy` on
+  a server set up before 0.3.0 (`ops/rename-names.sh`): old units stopped and
+  removed, folders and files moved with their contents, the new firewall
+  chain built before the old one is removed, an egress lockdown carried over;
+  idempotent. `--check` only reports it. The deploy then recreates every
+  container once (new labels).
+- `hostkit backup-retag <server-folder>` renames the backup tags in place, per
+  host, with the counts before and after (`--dry-run`, `--back`).
+- `ops/rename-names.sh back` for the way back to 0.2.0.
+
 ## 0.2.0 — 2026-10-31
 
 ### Added

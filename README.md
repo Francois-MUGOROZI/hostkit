@@ -23,13 +23,13 @@ server beyond what the roles manage.
 ## Install
 
 ```bash
-uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.2.0
+uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.0
 # or run it once, without installing:
-uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.2.0 hostkit --version
+uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.0 hostkit --version
 ```
 
 To work on hostkit itself: `uv tool install --editable <checkout>`. That counts
-as a **dev build** (`0.2.0+dev.<sha>`): see [the version pin](#the-version-pin).
+as a **dev build** (`0.3.0+dev.<sha>`): see [the version pin](#the-version-pin).
 
 Prerequisites on your machine:
 
@@ -73,7 +73,7 @@ Terraform state and rebuild reports there, beside the server folder.
 A server folder names the hostkit it is operated with, in its `host_vars`:
 
 ```yaml
-hostkit_version: "0.2.0"
+hostkit_version: "0.3.0"
 ```
 
 | Operation | Another version runs it | A dev build runs it |
@@ -85,9 +85,13 @@ hostkit_version: "0.2.0"
 - `HOSTKIT_ALLOW_DEV=1` allows a dev build to change a server (with a warning).
 - Several different `hostkit_version` values in one folder are refused.
 - `hostkit --version` prints the build; each deploy records it in the server's
-  manifest (`0.2.0`, or `0.2.0+dev.<sha>[.dirty]` for a source build).
+  manifest (`0.3.0`, or `0.3.0+dev.<sha>[.dirty]` for a source build).
 
 ## Operations
+
+On a server, the server command is `hostkit` too (`/usr/local/sbin/hostkit`):
+`hostkit status`, `hostkit drift` and the like run there, over SSH. The
+commands below run on your machine.
 
 Every operation runs from any folder. For a playbook, extra arguments pass
 through to `ansible-playbook` (`--check --diff`, `-e hostkit_stacks=shop,edge`,
@@ -129,6 +133,7 @@ with `hostkit-*` units, `/etc/hostkit.conf` and the `hostkit:` settings key.
 | [docs/operators.md](docs/operators.md) | Who can operate the servers; adding or removing an operator; break-glass access |
 | [docs/rebuild-server.md](docs/rebuild-server.md) | A new server, or one rebuilt from the backup, in one command |
 | [docs/upgrades.md](docs/upgrades.md) | Moving a pinned version: nginx, Caddy, the engines, Docker, Netdata, Grype, Ubuntu |
+| [docs/upgrade-0.3.md](docs/upgrade-0.3.md) | Upgrading a server from 0.2.0 to 0.3.0: every `kit` name on the server becomes `hostkit` (with the way back) |
 | [docs/adr/](docs/adr/) | Why things are the way they are (decisions 0001 to 0005) |
 | [src/hostkit/ansible/README.md](src/hostkit/ansible/README.md) | Reference: every role and setting, the deploy, the `hostkit` command, backups, alerts, security checks |
 | [src/hostkit/ops/README.md](src/hostkit/ops/README.md) | Reference: every script |

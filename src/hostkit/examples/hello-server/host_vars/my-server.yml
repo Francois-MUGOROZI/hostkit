@@ -4,7 +4,7 @@
 
 # The hostkit version this server is operated with: deploy, host, bootstrap
 # and rebuild stop when another version runs them.
-hostkit_version: "0.2.0"
+hostkit_version: "0.3.0"
 ansible_python_interpreter: /usr/bin/python3
 root_dir: /srv/platform
 base_timezone: Etc/UTC
