@@ -7,6 +7,8 @@
 # Refuses when <server-folder>/rendered is not what the settings produce.
 - name: Rename from kit first (servers set up before hostkit 0.3.0)
   ansible.builtin.import_playbook: rename.yml
+  vars:
+    hostkit_rename_by: deploy
 
 - name: Deploy
   hosts: all

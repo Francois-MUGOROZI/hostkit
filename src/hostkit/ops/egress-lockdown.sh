@@ -19,7 +19,9 @@ TAG="hostkit-egress-lockdown"
 
 # grep -c, not -q: under pipefail, -q exiting early makes iptables die of
 # SIGPIPE and the whole test read as false.
-active() { iptables -S | grep -c -- "$TAG" >/dev/null; }
+# The whole comment: kit-egress-lockdown is also a substring of
+# hostkit-egress-lockdown (0.2.0's name, during the 0.3.0 rename).
+active() { iptables -S | grep -cE -- "--comment \"?$TAG\"?( |$)" >/dev/null; }
 
 rules() {
   # $1 = -I or -D

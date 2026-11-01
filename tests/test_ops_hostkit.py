@@ -376,3 +376,16 @@ def test_a_stacks_old_overlay_goes_once_the_new_one_is_installed(switch, monkeyp
     ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
     assert not (switch.stacks / "shop" / "kit.yml").exists() and (switch.stacks / "shop" / "hostkit.yml").exists()
     assert (switch.stacks / "other" / "kit.yml").exists()
+
+
+def test_an_edge_from_before_0_3_0_is_recreated_not_reloaded(switch, monkeypatch):
+    old = "services:\n  caddy:\n    labels:\n      kit.role: tls-edge\n  nginx:\n    volumes:\n    - /srv/p/config/edge/nginx:/etc/nginx/kit:ro\n"
+    new = ("services:\n  caddy:\n    labels:\n      hostkit.role: tls-edge\n  nginx:\n    volumes:\n"
+           "    - /srv/p/config/edge/nginx:/etc/nginx/hostkit:ro\n")
+    (switch.stacks / "edge" / "compose.yml").write_text(old)
+    (switch.bundle / "stacks" / "edge" / "compose.yml").write_text(new)
+    docker_stub(monkeypatch, switch.events)
+    ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert not any(e[0] == "run" and "reload" in e[1] for e in switch.events if isinstance(e, tuple))
+    ups = [e for e in switch.events if isinstance(e, tuple) and e[0] == "compose" and e[2] == "up"]
+    assert len(ups) == 1 and ups[0][3] == new

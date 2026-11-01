@@ -86,10 +86,32 @@ if [ -z "$(old_paths "$FROM")" ] && ! old_chain "$FROM"; then
   exit 0
 fi
 
-# -- egress lockdown (rehearsal copies): carried over before the old units go
+# -- egress lockdown (rehearsal copies): carried over first, while the old
+# unit still exists, so a run cut short later never loses the boot state.
+# The interface is the one the old rules name.
 lockdown_rules="$(iptables -S 2>/dev/null | grep -- "--comment $FROM-egress-lockdown" || true)"
-lockdown_boot=false
-systemctl is-enabled --quiet "$FROM-egress-lockdown.service" 2>/dev/null && lockdown_boot=true
+if [ -n "$lockdown_rules" ]; then
+  lockdown_iface="$(grep -oE -- '-o [^ ]+' <<<"$lockdown_rules" | head -1 | awk '{print $2}')"
+  lockdown_boot=false
+  systemctl is-enabled --quiet "$FROM-egress-lockdown.service" 2>/dev/null && lockdown_boot=true
+  if [ "$MODE" = back ] && [ ! -x /usr/local/sbin/kit-egress-lockdown ] && [ -x /usr/local/sbin/hostkit-egress-lockdown ]; then
+    # 0.2.0's script under its own name: this one with the old tag.
+    sed 's/hostkit-egress-lockdown/kit-egress-lockdown/g' /usr/local/sbin/hostkit-egress-lockdown \
+      > /usr/local/sbin/kit-egress-lockdown
+    chmod 0700 /usr/local/sbin/kit-egress-lockdown
+  fi
+  if [ -x "/usr/local/sbin/$TO-egress-lockdown" ]; then
+    "/usr/local/sbin/$TO-egress-lockdown" on "${lockdown_iface:-eth0}" >/dev/null
+    $lockdown_boot && "/usr/local/sbin/$TO-egress-lockdown" persist "${lockdown_iface:-eth0}" >/dev/null
+    while read -r rule; do
+      # shellcheck disable=SC2086  # the rule's words are iptables arguments
+      iptables ${rule/#-A/-D}
+    done <<<"$lockdown_rules"
+    log "egress lockdown carried over to $TO-egress-lockdown (${lockdown_iface:-eth0}, at boot: $lockdown_boot)"
+  else
+    log "egress lockdown kept under $FROM-egress-lockdown: no $TO-egress-lockdown script here"
+  fi
+fi
 
 # -- units
 mapfile -t units < <(systemctl list-unit-files --no-legend --plain "$FROM-*" 2>/dev/null | awk '{print $1}')
@@ -125,17 +147,6 @@ for o in $(stale_overlays "$FROM"); do rm -f "$o"; log "$o removed (its stack ru
 for w in "$ROOT"/stacks/*/".$FROM-wiped"; do
   [ -e "$w" ] && mv "$w" "$(dirname "$w")/.$TO-wiped" && log "$w -> .$TO-wiped"
 done
-
-# -- egress lockdown under the new name (its script was put in place first)
-if [ -n "$lockdown_rules" ] && [ -x "/usr/local/sbin/$TO-egress-lockdown" ]; then
-  "/usr/local/sbin/$TO-egress-lockdown" on >/dev/null
-  while read -r rule; do
-    # shellcheck disable=SC2086  # the rule's words are iptables arguments
-    iptables ${rule/#-A/-D}
-  done <<<"$lockdown_rules"
-  $lockdown_boot && "/usr/local/sbin/$TO-egress-lockdown" persist >/dev/null
-  log "egress lockdown carried over to $TO-egress-lockdown"
-fi
 
 # -- egress control: the new chain is built before the old one goes
 if iptables -n -L "$FROM_UP-EGRESS" >/dev/null 2>&1; then

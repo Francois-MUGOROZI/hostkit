@@ -1,9 +1,10 @@
 # hostkit 0.3.0 renamed every name on the server from kit-* to hostkit-*.
-# Imported first by host.yml and deploy.yml: on a server set up before 0.3.0
-# it renames everything once (ops/rename-names.sh forward), after putting the
+# Imported first by host.yml and deploy.yml. On a server set up before 0.3.0,
+# host.yml renames everything once (ops/rename-names.sh forward), after putting the
 # new firewall script and unit, the egress lockdown script and the server
-# command in place so nothing is missing in between. A server already on the
-# new names: nothing happens. In --check: it only says what is pending.
+# command in place so nothing is missing in between; deploy.yml refuses until
+# that is done. A server already on the new names: nothing happens. In
+# --check: it only says what is pending.
 - name: Rename from kit (servers set up before hostkit 0.3.0)
   hosts: all
   gather_facts: false
@@ -15,13 +16,27 @@
       changed_when: false
       check_mode: false
 
+    # The rename removes every kit-* unit and script; only host.yml puts the
+    # host's back (backups, alerts, updates, security checks), so it goes first.
+    - name: Host setup first on a server still on the old names
+      ansible.builtin.fail:
+        msg: >-
+          this server still uses kit-* names (set up before hostkit 0.3.0): run
+          `hostkit host <server-folder>` first (it renames them and puts back the host's
+          units), then `hostkit deploy`. Nothing was changed.
+      when: >-
+        hostkit_rename_by | default('host') == 'deploy' and not ansible_check_mode
+        and hostkit_rename_check.stdout | trim == 'old'
+
     - name: Pending (--check)
       ansible.builtin.debug:
         msg: "this server still uses kit-* names: the real run renames them to hostkit-* first (containers are recreated by the deploy)"
       when: ansible_check_mode and hostkit_rename_check.stdout | trim == 'old'
 
     - name: Rename
-      when: not ansible_check_mode and hostkit_rename_check.stdout | trim == 'old'
+      when: >-
+        not ansible_check_mode and hostkit_rename_check.stdout | trim == 'old'
+        and hostkit_rename_by | default('host') == 'host'
       block:
         - name: The new firewall script (builds HOSTKIT-EGRESS before KIT-EGRESS goes)
           ansible.builtin.copy:

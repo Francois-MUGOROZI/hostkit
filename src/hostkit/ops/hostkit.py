@@ -845,7 +845,7 @@ def nginx_apply(staged, plan, staged_certs, reload=True):
     if staged_certs:
         swap_certs(staged_certs)
     if not reload:
-        log("edge.tls changes: installed, not loaded into the running edge (it is recreated next)")
+        log("installed, not loaded into the running edge (it is recreated next)")
         return
     nginx = edge_containers().get("nginx")
     if not nginx or nginx["State"]["Status"] != "running":
@@ -870,20 +870,21 @@ def nginx_apply(staged, plan, staged_certs, reload=True):
     log("nginx reloaded")
 
 
-def recreate_edge(old, new):
-    """edge.tls changed: the edge is recreated at once, before any other stack
-    starts, so the old front (Caddy, or nginx's published ports) never runs
-    with the new mode's config."""
+def recreate_edge(why):
+    """The running edge cannot take the new config (edge.tls changed, or it
+    mounts the layout from before hostkit 0.3.0): it is recreated at once,
+    before any other stack starts, so the old edge never runs with the new
+    config and a deploy that stops early leaves no edge that cannot restart."""
     if not edge_containers():
-        log(f"edge.tls {old} -> {new}: the edge is not running; it starts with the deploy")
+        log(f"{why}: the edge is not running; it starts with the deploy")
         return
-    log(f"edge.tls {old} -> {new}: recreating the edge now")
+    log(f"{why}: recreating the edge now")
     cmd_volumes(None)
     r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
     if r.returncode != 0:
-        sys.exit(f"hostkit: edge: compose up failed after the edge.tls change:\n{r.stderr.strip()}")
+        sys.exit(f"hostkit: edge: compose up failed ({why}):\n{r.stderr.strip()}")
     if not wait_healthy("edge", 240):
-        sys.exit("hostkit: the edge is not healthy after the edge.tls change: see `hostkit status`")
+        sys.exit(f"hostkit: the edge is not healthy after the recreate ({why}): see `hostkit status`")
 
 
 def cmd_nginx(a):
@@ -1198,6 +1199,12 @@ def cmd_install(a):
     old_mode = edge_mode(open(old_compose).read()) if os.path.exists(old_compose) else None
     new_mode = edge_mode(open(new_compose).read()) if os.path.exists(new_compose) else None
     switching = bool(old_mode and new_mode and old_mode != new_mode)
+    # An edge rendered before hostkit 0.3.0 mounts its config at /etc/nginx/kit;
+    # the new config includes /etc/nginx/hostkit/...: it cannot be reloaded.
+    old_layout = (os.path.exists(old_compose) and "/etc/nginx/kit:" in open(old_compose).read()
+                  and os.path.exists(new_compose) and "/etc/nginx/hostkit:" in open(new_compose).read())
+    recreate = (f"edge.tls {old_mode} -> {new_mode}" if switching
+                else "the edge's layout changes (hostkit 0.3.0)" if old_layout else None)
     # The new nginx config and certificates are tested before anything at
     # all is installed (with the new bundle's nginx image).
     staged_certs = None
@@ -1242,16 +1249,16 @@ def cmd_install(a):
             for f in new_certs:
                 print(f"would change: {CERTS_LIVE}/{f}")
         else:
-            nginx_apply(staged, certs, staged_certs, reload=not switching)
+            nginx_apply(staged, certs, staged_certs, reload=not recreate)
             print(f"changed: {live}/")
             for f in new_certs:
                 print(f"changed: {CERTS_LIVE}/{f}")
-    if switching:
+    if recreate:
         if a.dry_run:
-            print(f"would recreate the edge: edge.tls {old_mode} -> {new_mode}")
+            print(f"would recreate the edge: {recreate}")
         else:
-            recreate_edge(old_mode, new_mode)
-            print(f"changed: edge.tls {old_mode} -> {new_mode} (edge recreated)")
+            recreate_edge(recreate)
+            print(f"changed: {recreate} (edge recreated)")
 
 
 # -- folders --------------------------------------------------------------------

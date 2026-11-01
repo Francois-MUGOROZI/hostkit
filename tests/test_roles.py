@@ -114,3 +114,84 @@ def test_rename_script_moves_everything_once_and_back(tmp_path):
     assert "chains: chain-KIT-EGRESS" in out
     assert "/srv/p/stacks/app/hostkit.yml removed (its stack runs on kit.yml)" in out
     assert "overlays: kit.yml" in out
+
+
+LOCKDOWN = r"""
+set -e
+mkdir -p /stub /enabled /usr/local/sbin /etc/systemd/system /var/lib/kit
+cat > /stub/systemctl <<'S'
+#!/bin/bash
+# Units are files; "enabled" is a file in /enabled.
+echo "systemctl $*" >> /calls
+case "$1" in
+  list-unit-files) for f in /etc/systemd/system/${!#}; do [ -f "$f" ] && echo "$(basename "$f") enabled"; done ;;
+  is-enabled) [ -e "/enabled/${!#}" ]; exit $? ;;
+  enable) for a in "$@"; do case "$a" in *.service) touch "/enabled/$a" ;; esac; done ;;
+  disable) for a in "$@"; do case "$a" in *.service) rm -f "/enabled/$a" ;; esac; done ;;
+esac
+exit 0
+S
+cat > /stub/iptables <<'S'
+#!/bin/bash
+# Rules are lines of /rules as `iptables -S` prints them.
+echo "iptables $*" >> /calls
+touch /rules
+case "$1" in
+  -S) cat /rules ;;
+  -n) [ -e "/chain-$3" ]; exit $? ;;
+  -N) touch "/chain-$2" ;;
+  -X) rm -f "/chain-$2" ;;
+  -I|-A) shift; echo "-A $*" >> /rules ;;
+  -C) shift; grep -qxF -- "-A $*" /rules; exit $? ;;
+  -D) shift; grep -qxF -- "-A $*" /rules || exit 1; grep -vxF -- "-A $*" /rules > /rules.n || true; mv /rules.n /rules ;;
+esac
+exit 0
+S
+printf '#!/bin/sh\necho "default via 10.0.0.1 dev ens3"\n' > /stub/ip
+chmod +x /stub/*; export PATH=/stub:$PATH
+# A rehearsal copy locked down by 0.2.0's script (its tag), on ens3, at boot.
+sed 's/hostkit-egress-lockdown/kit-egress-lockdown/g' /ops/egress-lockdown.sh > /usr/local/sbin/kit-egress-lockdown
+chmod 700 /usr/local/sbin/kit-egress-lockdown
+kit-egress-lockdown on ens3 >/dev/null; kit-egress-lockdown persist ens3 >/dev/null
+echo ROOT_DIR=/srv/p > /etc/kit.conf
+cp /ops/egress-lockdown.sh /usr/local/sbin/hostkit-egress-lockdown; chmod 700 /usr/local/sbin/hostkit-egress-lockdown
+# Cut short: a move that fails (the new name is taken by a file).
+touch /var/lib/hostkit
+if bash /ops/rename-names.sh forward /srv/p > /out1 2>&1; then echo "first=ok"; else echo "first=failed"; fi
+rm /var/lib/hostkit
+bash /ops/rename-names.sh forward /srv/p > /out2
+echo "boot-new=$(ls /enabled | tr '\n' ' ')"
+echo "rules-new=$(grep -c 'comment hostkit-egress-lockdown' /rules) rules-old=$(grep -c 'comment kit-egress-lockdown' /rules)"
+echo "iface=$(grep -o -- '-o [a-z0-9]*' /rules | sort -u | tr '\n' ' ')"
+echo "unit=$(grep ExecStart /etc/systemd/system/hostkit-egress-lockdown.service)"
+bash /ops/rename-names.sh back /srv/p > /out3
+echo "boot-back=$(ls /enabled | tr '\n' ' ')"
+echo "rules-back-old=$(grep -c 'comment kit-egress-lockdown' /rules) rules-back-new=$(grep -c 'comment hostkit-egress-lockdown' /rules)"
+echo "status-back=$(/usr/local/sbin/kit-egress-lockdown status)"
+"""
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs Docker")
+def test_a_cut_short_rename_keeps_the_boot_lockdown_on_its_interface(tmp_path):
+    script = tmp_path / "lockdown.sh"
+    script.write_text(LOCKDOWN)
+    r = subprocess.run(["docker", "run", "--rm", "-v", f"{HOME / 'ops'}:/ops:ro", "-v", f"{script}:/l.sh:ro",
+                        "ubuntu:24.04", "bash", "/l.sh"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    out = r.stdout
+    assert "first=failed" in out
+    assert "boot-new=hostkit-egress-lockdown.service" in out
+    assert "rules-new=4 rules-old=0" in out and "iface=-o ens3" in out
+    assert "hostkit-egress-lockdown on ens3" in out
+    assert "boot-back=kit-egress-lockdown.service" in out          # back keeps it too
+    assert "rules-back-old=4 rules-back-new=0" in out and "status-back=on" in out
+
+
+def test_deploy_refuses_old_names_and_only_host_renames():
+    deploy = yaml.safe_load((HOME / "ansible" / "deploy.yml").read_text())
+    assert deploy[0]["vars"] == {"hostkit_rename_by": "deploy"}
+    tasks = {t["name"]: t for t in yaml.safe_load((HOME / "ansible" / "rename.yml").read_text())[0]["tasks"]}
+    refuse = tasks["Host setup first on a server still on the old names"]
+    assert "`hostkit host <server-folder>` first" in refuse["ansible.builtin.fail"]["msg"]
+    assert "== 'deploy'" in refuse["when"] and "not ansible_check_mode" in refuse["when"]
+    assert "== 'host'" in tasks["Rename"]["when"]
