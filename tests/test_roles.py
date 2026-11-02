@@ -408,6 +408,7 @@ def test_host_and_deploy_bracket_their_run_for_the_security_watch(tmp_path):
         last = yaml.safe_load((HOME / "ansible" / pb).read_text())[-1]
         assert last["tags"] == ["always"], pb
         ends.append(last["tasks"][0]["ansible.builtin.shell"])
+        assert last["tasks"][1]["ansible.builtin.debug"]["msg"] == "{{ hostkit_run_end.stdout_lines }}", pb
     assert ends[0] == ends[1]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

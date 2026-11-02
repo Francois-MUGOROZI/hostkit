@@ -24,8 +24,12 @@ folder renders the same files as with 0.3.0.
   the previous edge (certificate keys included) is removed once it is back.
 - The 0.3.0 rename clears the failed records of the old unit names.
 - The security watch no longer reports the files a `hostkit host` or
-  `hostkit deploy` run writes itself (it learns them at the end of the run);
-  a file changed by anything else is still reported.
+  `hostkit deploy` run writes itself: the run records the watched files when
+  it starts and learns, at its end, those that changed during the run; it
+  prints that list. A change someone else makes during the run is learnt and
+  listed with the run's own; a file that already differed when the run
+  started (changed, added or removed before it) is still reported. A run
+  that stops early delays the watch's file comparison by up to an hour.
 
 ### Added
 - `hostkit-egress host-open` / `host-close`: run `hostkit host` on an

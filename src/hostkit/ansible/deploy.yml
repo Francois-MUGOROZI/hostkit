@@ -42,3 +42,8 @@
       register: hostkit_run_end
       changed_when: false
       when: not ansible_check_mode
+
+    - name: What the security watch learnt from this run
+      ansible.builtin.debug:
+        msg: "{{ hostkit_run_end.stdout_lines }}"
+      when: not ansible_check_mode
