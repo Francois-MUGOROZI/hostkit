@@ -6,6 +6,7 @@ written to.
   uv run pytest
 """
 import os
+import re
 import shutil
 import signal
 import stat
@@ -756,3 +757,39 @@ def test_a_failed_restore_keeps_its_work_copy_for_another_start(tmp_path):
     work, env = start_env(tmp_path, fail_networks=True)
     r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "start"], env=env, capture_output=True, text=True)
     assert r.returncode != 0 and (work / "srv" / "app.env").exists()
+
+
+def mongo_harness(tmp_path, docker_body):
+    """The restore's Mongo functions (from restore-server.sh) with docker stubbed."""
+    stub = tmp_path / "stub"
+    stub.mkdir(exist_ok=True)
+    (stub / "docker").write_text("#!/bin/sh\necho \"$*\" >> \"$CALLS\"\ncat >/dev/null\n" + docker_body)
+    (stub / "docker").chmod(0o755)
+    (tmp_path / "stg" / "mongo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "stg" / "mongo" / "all.archive").write_text("archive")
+    text = (HOME / "ops" / "restore-server.sh").read_text()
+    funcs = "\n".join(re.findall(r"(?ms)^(?:log\(\).*?$|(?:retry|mongo_pass|mongo_restore_once)\(\) \{.*?^\})", text))
+    script = (f"set -Eeuo pipefail\nSTAGING={tmp_path}/stg WORK={tmp_path} RETRY_SLEEP=0\n{funcs}\n"
+              "retry mongo_restore_once c1\n")
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", CALLS=str(tmp_path / "calls"))
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+
+
+def test_mongo_restores_data_first_then_users_and_roles_in_one_attempt(tmp_path):
+    r = mongo_harness(tmp_path, 'echo "5 document(s) restored successfully. 0 document(s) failed to restore." >&2\n')
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "attempt" not in r.stdout and "mongo: 5 document(s) restored successfully" in r.stdout
+    calls = (tmp_path / "calls").read_text().split("exec -i c1 ")[1:]
+    assert len(calls) == 2
+    assert "--nsExclude admin.system.users --nsExclude admin.system.roles" in calls[0]
+    assert "--nsInclude admin.system.users --nsInclude admin.system.roles --nsInclude admin.system.version" in calls[1]
+
+
+def test_a_real_mongo_failure_still_fails_with_its_own_error(tmp_path):
+    r = mongo_harness(tmp_path, 'printf "x\\tFailed: shop.items: error creating indexes: boom\\n" >&2\n'
+                                'printf "x\\t5 document(s) restored successfully. 0 document(s) failed to restore.\\n" >&2\n'
+                                'exit 1\n')
+    assert r.returncode != 0
+    assert "mongo (data): Failed: shop.items: error creating indexes: boom" in r.stdout
+    assert "document(s) restored" not in r.stdout                       # the summary is not the error
+    assert r.stdout.count("attempt") == 4                               # retried, then failed
