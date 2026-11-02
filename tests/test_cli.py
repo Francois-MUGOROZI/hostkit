@@ -793,3 +793,9 @@ def test_a_real_mongo_failure_still_fails_with_its_own_error(tmp_path):
     assert "mongo (data): Failed: shop.items: error creating indexes: boom" in r.stdout
     assert "document(s) restored" not in r.stdout                       # the summary is not the error
     assert r.stdout.count("attempt") == 4                               # retried, then failed
+
+
+def test_the_wheel_check_allows_a_slow_package_index():
+    text = (HOME.parents[1] / "scripts" / "wheel-check.sh").read_text()
+    assert 'export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-300}"' in text
+    assert text.index("UV_HTTP_TIMEOUT") < text.index("\"$UV\" tool install")
