@@ -22,6 +22,8 @@ machine, run there over SSH.
 - On your machine: `KIT_*` environment variables become `HOSTKIT_*`
   (`HOSTKIT_DO_CONTEXT`, `HOSTKIT_CHECK_HOSTS`…), `-e kit_stacks=…` becomes
   `-e hostkit_stacks=…`, and throwaway droplets are tagged `hostkit-ephemeral`.
+  The old cache folders `~/.cache/kit-fetch-logs` and `~/.cache/kit` are no
+  longer used: delete them when you like.
 - `hostkit render <server-folder>`, read the diff (names and comments only:
   `kit.yml` becomes `hostkit.yml`, `kit.role` becomes `hostkit.role`,
   `logrotate/kit-nginx` becomes `logrotate/hostkit-nginx`), commit.

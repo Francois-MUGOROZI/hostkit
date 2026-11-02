@@ -805,3 +805,8 @@ def test_the_example_says_its_acme_contact_must_be_replaced():
     settings = (EXAMPLE / "host_vars" / "my-server.yml").read_text()
     assert "Let's Encrypt refuses example.com" in settings
     assert "acme_email must be a real address" in (HOME.parents[1] / "README.md").read_text()
+
+
+def test_the_upgrade_note_says_the_old_caches_can_go():
+    note = (HOME.parents[1] / "docs" / "upgrade-0.3.md").read_text()
+    assert "~/.cache/kit-fetch-logs" in note and "delete them" in note
