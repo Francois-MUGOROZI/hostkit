@@ -393,3 +393,13 @@ def test_host_open_lets_the_host_out_and_keeps_the_containers_cut_off(tmp_path):
     assert "refused=yes" in out
     assert "open: status=containers only containers=2 host=0" in out and "drop=1" in out
     assert "closed: status=on host=2" in out                                  # back on ens3
+
+
+def test_host_and_deploy_bracket_their_run_for_the_security_watch():
+    rename = yaml.safe_load((HOME / "ansible" / "rename.yml").read_text())[0]
+    first = rename["tasks"][0]
+    assert "/run/hostkit-run-start" in first["ansible.builtin.shell"] and rename["tags"] == ["always"]
+    for pb in ("host.yml", "deploy.yml"):
+        last = yaml.safe_load((HOME / "ansible" / pb).read_text())[-1]
+        assert last["tags"] == ["always"], pb
+        assert any(t.get("ansible.builtin.command") == "hostkit-security run-end" for t in last["tasks"]), pb

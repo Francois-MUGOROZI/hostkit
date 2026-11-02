@@ -219,3 +219,65 @@ def test_certificates_expiring_within_the_warning_window_are_findings(tmp_path):
         k.split("|")[2] for k in sec.cert_findings(str(tmp_path), now + dt.timedelta(days=100), 21) if "later" in k)
     ].startswith("edge: later.crt expired")
     assert sec.cert_findings(str(tmp_path / "absent"), now, 21) == {}
+
+
+# -- hostkit's own runs and the watch (R38) -------------------------------------
+
+def run_conf(tmp_path):
+    watched = tmp_path / "etc"
+    (watched / "units").mkdir(parents=True)
+    (watched / "ssh").mkdir()
+    return {"STATE_DIR": str(tmp_path / "state"), "REPORT_DIR": str(tmp_path / "reports"),
+            "WATCH_FILES": f"{watched / 'units'} {watched / 'ssh'}", "RUN_MARK": str(tmp_path / "run-start"),
+            "RUN_MARK_HOURS": "3"}, watched
+
+
+def test_a_run_learns_what_it_wrote_and_leaves_other_changes_to_the_watch(tmp_path):
+    import time
+    conf, w = run_conf(tmp_path)
+    for p, text in ((w / "units" / "old.timer", "old"), (w / "units" / "kept.timer", "k"),
+                    (w / "ssh" / "hardening.conf", "v1"), (w / "ssh" / "planted.conf", "p1")):
+        p.write_text(text)
+    before = sec.file_digests(conf["WATCH_FILES"].split())
+    (w / "ssh" / "planted.conf").write_text("changed by someone else, before the run")
+    time.sleep(1.1)
+    start = time.time()
+    time.sleep(1.1)
+    (w / "units" / "old.timer").unlink()                          # the rename removes a unit
+    (w / "units" / "new.timer").write_text("new")                 # and the host run writes another
+    (w / "ssh" / "hardening.conf").write_text("v2")
+    after = sec.file_digests(conf["WATCH_FILES"].split())
+    base, accepted = sec.accept_run_changes(before, after, start)
+    assert accepted == sorted([str(w / "units" / "old.timer"), str(w / "units" / "new.timer"),
+                               str(w / "ssh" / "hardening.conf")])
+    # The next watch: only the change made before the run is reported.
+    assert sec.changes(base, after) == [f"changed {w / 'ssh' / 'planted.conf'}"]
+
+
+def test_the_watch_waits_for_a_run_in_progress_and_ignores_a_stale_mark(tmp_path):
+    import time
+    conf, w = run_conf(tmp_path)
+    (w / "units" / "a.timer").write_text("a")
+    state = sec.State(conf, "watch")
+    state.data["learned"]["files"] = {}
+    report = sec.Report(conf, "watch", True)
+    digests = sec.file_digests(conf["WATCH_FILES"].split())
+    open(conf["RUN_MARK"], "w").write(f"{int(time.time())}\n")
+    assert sec.watched_file_events(conf, state, report, digests, False) == []
+    assert state.data["learned"]["files"] == {}                    # baseline kept for after the run
+    open(conf["RUN_MARK"], "w").write(f"{int(time.time()) - 4 * 3600}\n")
+    assert sec.watched_file_events(conf, state, report, digests, False) == [f"host: new file {w / 'units' / 'a.timer'}"]
+
+
+def test_run_end_learns_and_clears_the_mark(tmp_path):
+    import time
+    conf, w = run_conf(tmp_path)
+    state = sec.State(conf, "watch")
+    state.data["learned"]["files"] = sec.file_digests(conf["WATCH_FILES"].split())
+    state.save()
+    open(conf["RUN_MARK"], "w").write(f"{int(time.time()) - 1}\n")
+    (w / "units" / "hostkit-backup.timer").write_text("unit")
+    sec.cmd_run_end(conf, False)
+    assert not os.path.exists(conf["RUN_MARK"])
+    learnt = sec.State(conf, "watch").data["learned"]["files"]
+    assert str(w / "units" / "hostkit-backup.timer") in learnt

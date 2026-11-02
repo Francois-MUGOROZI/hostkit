@@ -25,3 +25,20 @@
     - { role: monitoring, tags: [monitoring] }
     - { role: security, tags: [security] }
     - { role: updates, tags: [updates] }
+
+- name: The security watch learns what this run wrote
+  hosts: all
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Its command
+      ansible.builtin.stat:
+        path: /usr/local/sbin/hostkit-security
+      register: hostkit_security_cmd
+      when: not ansible_check_mode
+
+    - name: Files this run wrote become the watch's baseline
+      ansible.builtin.command: hostkit-security run-end
+      register: hostkit_run_end
+      changed_when: false
+      when: not ansible_check_mode and hostkit_security_cmd.stat.exists

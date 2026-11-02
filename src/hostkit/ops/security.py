@@ -13,6 +13,9 @@
                         (visitors the edge refused left out)
   hostkit-security certs    daily (edge.tls: certs): certificates nginx serves that
                         expire within CERT_WARN_DAYS
+  hostkit-security run-end  at the end of a hostkit host or deploy run: the
+                        watched files that run wrote become the baseline
+                        (nothing is sent)
 
   --show                print the report only: nothing sent, nothing remembered
 
@@ -66,6 +69,8 @@ DEFAULTS = {
     "APPS_MIN_MINUTES": "30",
     "ALERT": "hostkit-alert",
     "CERT_WARN_DAYS": "21",
+    "RUN_MARK": "/run/hostkit-run-start",
+    "RUN_MARK_HOURS": "3",
 }
 
 # Names from the Aug-Oct 2026 compromise (infra-security-sweep skill) and
@@ -365,6 +370,19 @@ def message(entry):
 
 # --- checks --------------------------------------------------------------------
 
+def watched_file_events(conf, state, report, digests, learn_only):
+    """Changes to the login and start-up files since the last watch, as events;
+    left for later (baseline kept) while a hostkit run is writing its own."""
+    before = state.data["learned"].get("files")
+    if before is not None and run_in_progress(conf):
+        report.add("login and start-up files: a hostkit run is in progress; compared when it ends")
+        return []
+    state.data["learned"]["files"] = digests
+    if before is None or learn_only:
+        return []
+    return [f"host: {change}" for change in changes(before, digests)]
+
+
 def cmd_watch(conf, show):
     state, report = State(conf, "watch"), Report(conf, "watch", show)
     temp = conf["TEMP_DIRS"].split()
@@ -445,11 +463,7 @@ def cmd_watch(conf, show):
             nets.append(net)
 
     digests = file_digests(conf["WATCH_FILES"].split())
-    before = state.data["learned"].get("files")
-    if before is not None and not learn_only:
-        for change in changes(before, digests):
-            events.append(f"host: {change}")
-    state.data["learned"]["files"] = digests
+    events += watched_file_events(conf, state, report, digests, learn_only)
 
     for text in sorted(findings.values()) + events:
         report.finding(text)
@@ -914,15 +928,76 @@ def cmd_certs(conf, show):
         state.save()
 
 
+# --- hostkit's own runs (host, deploy) ----------------------------------------
+# A run marks its start in RUN_MARK (written by the playbooks). While the mark
+# is fresh, the watch leaves the files for later; at the end the run accepts
+# into the watch's baseline only what changed after its start (change time,
+# which cannot be set back by hand), so its own writes raise no alert and a
+# file changed before the run is still reported.
+
+def run_in_progress(conf, now=None):
+    try:
+        start = float(open(conf["RUN_MARK"]).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    now = time.time() if now is None else now
+    return start if 0 <= now - start < int(conf["RUN_MARK_HOURS"]) * 3600 else None
+
+
+def accept_run_changes(before, after, start):
+    """The baseline after a hostkit run: files written or removed since
+    `start` are taken as they are now; anything else keeps its old entry, so
+    the next watch reports it. Returns (baseline, accepted)."""
+    out, accepted = dict(before), []
+    for p in set(after) | set(before):
+        if p in after and before.get(p) != after[p]:
+            try:
+                if os.lstat(p).st_ctime >= start:
+                    out[p] = after[p]
+                    accepted.append(p)
+            except OSError:
+                pass
+        elif p not in after:
+            try:
+                parent_changed = os.lstat(os.path.dirname(p)).st_ctime >= start
+            except OSError:
+                parent_changed = True                 # its folder is gone too
+            if parent_changed:
+                out.pop(p, None)
+                accepted.append(p)
+    return out, sorted(accepted)
+
+
+def cmd_run_end(conf, show):
+    start = run_in_progress(conf)
+    state, report = State(conf, "watch"), Report(conf, "run-end", show)
+    if start is None:
+        report.add("hostkit run end: no run in progress (or its mark is too old); nothing learnt")
+    elif "files" in state.data["learned"]:
+        after = file_digests(conf["WATCH_FILES"].split())
+        state.data["learned"]["files"], accepted = accept_run_changes(state.data["learned"]["files"], after, start)
+        report.add(f"hostkit run end: {len(accepted)} watched file(s) written or removed by the run, learnt")
+        for p in accepted:
+            report.add(f"  {p}")
+        if not show:
+            state.save()
+    if not show:
+        try:
+            os.remove(conf["RUN_MARK"])
+        except OSError:
+            pass
+    report.write()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hostkit-security", description=__doc__.split("\n")[0])
-    ap.add_argument("check", choices=["watch", "files", "images", "digest", "apps", "certs"])
+    ap.add_argument("check", choices=["watch", "files", "images", "digest", "apps", "certs", "run-end"])
     ap.add_argument("--show", action="store_true", help="print the report; send and remember nothing")
     a = ap.parse_args(argv)
     conf = load_conf()
     os.umask(0o077)
     {"watch": cmd_watch, "files": cmd_files, "images": cmd_images, "digest": cmd_digest,
-     "apps": cmd_apps, "certs": cmd_certs}[a.check](conf, a.show)
+     "apps": cmd_apps, "certs": cmd_certs, "run-end": cmd_run_end}[a.check](conf, a.show)
 
 
 if __name__ == "__main__":

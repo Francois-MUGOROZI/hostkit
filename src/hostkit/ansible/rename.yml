@@ -10,6 +10,14 @@
   gather_facts: false
   tags: [always]
   tasks:
+    # The security watch leaves its file comparison for later while this is
+    # fresh; the end of the run (hostkit-security run-end) learns what the run
+    # wrote, so hostkit's own files raise no alert.
+    - name: Mark the start of this hostkit run for the security watch (server's clock)
+      ansible.builtin.shell: date +%s > /run/hostkit-run-start
+      changed_when: false
+      when: not ansible_check_mode
+
     - name: Names from before hostkit 0.3.0 on this server?
       ansible.builtin.script: "{{ playbook_dir }}/../ops/rename-names.sh check {{ root_dir | default('/root') }}"
       register: hostkit_rename_check
