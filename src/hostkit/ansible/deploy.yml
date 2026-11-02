@@ -30,14 +30,15 @@
   gather_facts: false
   tags: [always]
   tasks:
-    - name: Its command
-      ansible.builtin.stat:
-        path: /usr/local/sbin/hostkit-security
-      register: hostkit_security_cmd
-      when: not ansible_check_mode
-
-    - name: Files this run wrote become the watch's baseline
-      ansible.builtin.command: hostkit-security run-end
+    # Only a command that knows run-start/run-end (not 0.3.0's, which a
+    # deploy does not replace, nor one a --tags run left as it was).
+    - name: Files changed during this run become the watch's baseline
+      ansible.builtin.shell: |
+        if grep -q '"run-start"' /usr/local/sbin/hostkit-security 2>/dev/null; then
+          hostkit-security run-end
+        else
+          echo "hostkit run end: this server's hostkit-security predates run-end (a hostkit host run installs it); nothing learnt"
+        fi
       register: hostkit_run_end
       changed_when: false
-      when: not ansible_check_mode and hostkit_security_cmd.stat.exists
+      when: not ansible_check_mode

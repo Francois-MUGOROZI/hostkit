@@ -2,6 +2,7 @@
 
   uv run pytest
 """
+import os
 import shutil
 import subprocess
 
@@ -395,11 +396,41 @@ def test_host_open_lets_the_host_out_and_keeps_the_containers_cut_off(tmp_path):
     assert "closed: status=on host=2" in out                                  # back on ens3
 
 
-def test_host_and_deploy_bracket_their_run_for_the_security_watch():
+def test_host_and_deploy_bracket_their_run_for_the_security_watch(tmp_path):
+    """The start (rename.yml, first) and end (last play) of host and deploy
+    call run-start/run-end only when the server's command knows them: 0.3.0's
+    is skipped (R41), whatever the run's tags."""
     rename = yaml.safe_load((HOME / "ansible" / "rename.yml").read_text())[0]
-    first = rename["tasks"][0]
-    assert "/run/hostkit-run-start" in first["ansible.builtin.shell"] and rename["tags"] == ["always"]
+    assert rename["tags"] == ["always"]
+    start = rename["tasks"][0]["ansible.builtin.shell"]
+    ends = []
     for pb in ("host.yml", "deploy.yml"):
         last = yaml.safe_load((HOME / "ansible" / pb).read_text())[-1]
         assert last["tags"] == ["always"], pb
-        assert any(t.get("ansible.builtin.command") == "hostkit-security run-end" for t in last["tasks"]), pb
+        ends.append(last["tasks"][0]["ansible.builtin.shell"])
+    assert ends[0] == ends[1]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cmd = bin_dir / "hostkit-security"
+    calls = tmp_path / "calls"
+
+    def run(script):
+        script = script.replace("/usr/local/sbin/hostkit-security", str(cmd))
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+
+    for version, choices, expected in (
+            ("0.3.0", '["watch", "files", "images", "digest", "apps", "certs"]', ""),
+            ("0.3.1", '["watch", "files", "images", "digest", "apps", "certs", "run-start", "run-end"]',
+             "run-start\nrun-end\n")):
+        calls.write_text("")
+        cmd.write_text(f"#!/bin/sh\n# choices={choices}\necho \"$1\" >> {calls}\n"
+                       f"[ \"$1\" = run-end ] && echo 'hostkit run end: 1 watched file(s) changed during the run, learnt'\n"
+                       "exit 0\n")
+        cmd.chmod(0o755)
+        r1, r2 = run(start), run(ends[0])
+        assert (r1.returncode, r2.returncode) == (0, 0), (version, r1.stderr, r2.stderr)
+        assert calls.read_text() == expected, version
+        assert ("predates run-end" in r2.stdout) == (version == "0.3.0"), version
+    cmd.unlink()                                                    # no command at all (before the first host run)
+    assert run(start).returncode == 0 and run(ends[0]).returncode == 0
