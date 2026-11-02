@@ -10,7 +10,11 @@
 # before Docker starts, so a rebooted copy never gets a window with internet
 # access; `unpersist` removes that unit.
 #
-# Usage: egress-lockdown.sh {on|off|status|persist|unpersist} [iface]   (iface default: eth0)
+# `host-open` lets the host itself reach out again (apt, downloads: to run
+# `hostkit host` on the copy) while the containers stay cut off; `host-close`
+# cuts the host off again. A reboot always comes back fully locked down.
+#
+# Usage: egress-lockdown.sh {on|off|status|persist|unpersist|host-open|host-close} [iface]   (iface default: eth0)
 
 set -euo pipefail
 
@@ -35,13 +39,19 @@ clear_rules() {
   done < <(ours)
 }
 
-rules() {
+# Two rules for the containers (DOCKER-USER), two for the host (OUTPUT).
+container_rules() {
   # $1 = -I or -D
   iptables "$1" DOCKER-USER -o "$IFACE" -m comment --comment "$TAG" -j DROP
   iptables "$1" DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "$TAG" -j RETURN
+}
+host_rules() {
   iptables "$1" OUTPUT -o "$IFACE" -m comment --comment "$TAG" -j DROP
   iptables "$1" OUTPUT -o "$IFACE" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "$TAG" -j ACCEPT
 }
+rules() { container_rules "$1"; host_rules "$1"; }
+# Our rules in one chain.
+count_in() { local n; n="$(ours | grep -c -- "^-A $1 ")" || true; echo "${n:-0}"; }
 
 case "${1:-}" in
   on)
@@ -59,7 +69,32 @@ case "${1:-}" in
     ;;
   status)
     n="$(count)"
-    if [ "$n" -ge 4 ]; then echo "on"; elif [ "$n" -gt 0 ]; then echo "partial ($n of 4 rules: run on again)"; else echo "off"; fi
+    if [ "$n" -ge 4 ]; then echo "on"
+    elif [ "$(count_in DOCKER-USER)" -ge 2 ] && [ "$(count_in OUTPUT)" -eq 0 ]; then
+      echo "containers only (the host is open: host-close cuts it off again)"
+    elif [ "$n" -gt 0 ]; then echo "partial ($n of 4 rules: run on again)"
+    else echo "off"; fi
+    ;;
+  host-open)
+    # Only on a locked-down copy: the containers' rules stay, the host's go.
+    if [ "$(count_in DOCKER-USER)" -lt 2 ]; then
+      echo "the containers are not locked down here (status: $("$0" status)): run on first" >&2; exit 1
+    fi
+    while read -r rule; do
+      [ -n "$rule" ] || continue
+      # shellcheck disable=SC2086  # the rule's words are iptables arguments
+      iptables ${rule/#-A/-D}
+    done < <(ours | grep -- "^-A OUTPUT ")
+    echo "the host can reach out again; the containers stay cut off (host-close when done)"
+    ;;
+  host-close)
+    # The interface the containers' rules name, unless one is given.
+    if [ -z "${2:-}" ]; then
+      IFACE="$(ours | grep -- "^-A DOCKER-USER " | grep -oE -- '-o [^ ]+' | head -1 | awk '{print $2}' || true)"
+      IFACE="${IFACE:-eth0}"
+    fi
+    if [ "$(count_in OUTPUT)" -eq 0 ]; then host_rules -I; fi
+    echo "the host is cut off again"
     ;;
   persist)
     # Already in place when run from there (e.g. by the 0.3.0 rename).
@@ -89,5 +124,5 @@ UNIT
     rm -f /etc/systemd/system/hostkit-egress-lockdown.service && systemctl daemon-reload
     echo "boot-time lockdown removed"
     ;;
-  *) echo "usage: $0 {on|off|status|persist|unpersist} [iface]" >&2; exit 2 ;;
+  *) echo "usage: $0 {on|off|status|persist|unpersist|host-open|host-close} [iface]" >&2; exit 2 ;;
 esac

@@ -165,3 +165,19 @@ services:
   droplets tagged `hostkit-ephemeral`, so create a copy with
   `hostkit rebuild <server-folder> --create digitalocean --tag hostkit-ephemeral`; then
   `hostkit test-server sweep` also finds a forgotten one.
+
+### Host setup on an isolated copy
+
+The lockdown also cuts off the host itself, so `hostkit host` fails on an
+isolated copy (packages, downloads). Open the host for the run and close it
+again; the containers stay cut off throughout:
+
+```bash
+ssh root@<copy> hostkit-egress host-open    # status: "containers only"
+hostkit host <server-folder>
+ssh root@<copy> hostkit-egress host-close   # status: "on"
+```
+
+A reboot always comes back fully locked down (the boot unit applies all four
+rules). `hostkit deploy` needs the same opening only when it must pull an
+image the copy does not have yet (Docker pulls through the host).

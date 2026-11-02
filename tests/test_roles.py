@@ -334,3 +334,62 @@ def test_the_lockdown_counts_only_its_own_rules_by_their_whole_comment(tmp_path)
     r = subprocess.run(["bash", str(HOME / "ops" / "egress-lockdown.sh"), "status"], capture_output=True, text=True,
                        env={"PATH": f"{stub}:/usr/bin:/bin"})
     assert r.returncode == 0 and r.stdout.strip() == "partial (2 of 4 rules: run on again)"
+
+
+
+HOST_OPEN = r"""
+set -e
+mkdir -p /stub /enabled /usr/local/sbin /etc/systemd/system /var/lib/kit
+cat > /stub/systemctl <<'S'
+#!/bin/bash
+# Units are files; "enabled" is a file in /enabled.
+echo "systemctl $*" >> /calls
+case "$1" in
+  list-unit-files) for f in /etc/systemd/system/${!#}; do [ -f "$f" ] && echo "$(basename "$f") enabled"; done ;;
+  is-enabled) [ -e "/enabled/${!#}" ]; exit $? ;;
+  enable) for a in "$@"; do case "$a" in *.service) touch "/enabled/$a" ;; esac; done ;;
+  disable) for a in "$@"; do case "$a" in *.service) rm -f "/enabled/$a" ;; esac; done ;;
+esac
+exit 0
+S
+cat > /stub/iptables <<'S'
+#!/bin/bash
+# Rules are lines of /rules as `iptables -S` prints them.
+echo "iptables $*" >> /calls
+touch /rules
+case "$1" in
+  -S) cat /rules ;;
+  -n) [ -e "/chain-$3" ]; exit $? ;;
+  -N) touch "/chain-$2" ;;
+  -X) rm -f "/chain-$2" ;;
+  -I|-A) shift; echo "-A $*" >> /rules ;;
+  -C) shift; grep -qxF -- "-A $*" /rules; exit $? ;;
+  -D) shift; grep -qxF -- "-A $*" /rules || exit 1; grep -vxF -- "-A $*" /rules > /rules.n || true; mv /rules.n /rules ;;
+esac
+exit 0
+S
+printf '#!/bin/sh\necho "default via 10.0.0.1 dev ens3"\n' > /stub/ip
+chmod +x /stub/*; export PATH=/stub:$PATH
+
+cp /ops/egress-lockdown.sh /usr/local/sbin/hostkit-egress; chmod 700 /usr/local/sbin/hostkit-egress
+echo "refused=$(hostkit-egress host-open >/dev/null 2>&1 && echo no || echo yes)"   # not locked down yet
+hostkit-egress on ens3 >/dev/null
+hostkit-egress host-open >/dev/null
+echo "open: status=$(hostkit-egress status | cut -c1-15) containers=$(grep -c '^-A DOCKER-USER .*hostkit-egress-lockdown' /rules) host=$(grep -c '^-A OUTPUT .*hostkit-egress-lockdown' /rules)"
+echo "drop=$(grep -c '^-A DOCKER-USER -o ens3 -m comment --comment hostkit-egress-lockdown -j DROP' /rules)"
+hostkit-egress host-close >/dev/null
+echo "closed: status=$(hostkit-egress status) host=$(grep -c '^-A OUTPUT -o ens3 .*hostkit-egress-lockdown' /rules)"
+"""
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs Docker")
+def test_host_open_lets_the_host_out_and_keeps_the_containers_cut_off(tmp_path):
+    script = tmp_path / "host-open.sh"
+    script.write_text(HOST_OPEN)
+    r = subprocess.run(["docker", "run", "--rm", "-v", f"{HOME / 'ops'}:/ops:ro", "-v", f"{script}:/h.sh:ro",
+                        "ubuntu:24.04", "bash", "/h.sh"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    out = r.stdout
+    assert "refused=yes" in out
+    assert "open: status=containers only containers=2 host=0" in out and "drop=1" in out
+    assert "closed: status=on host=2" in out                                  # back on ens3
