@@ -498,6 +498,31 @@ subdomains, for a year after their last visit.
 - An app's own `Strict-Transport-Security` is dropped, so the platform's is
   the only one.
 
+## When the edge is recreated
+
+A deploy recreates the edge's containers when their definition changes (a new
+nginx or Caddy image, a mode switch, an upgrade that changes their labels).
+Every site is unreachable while that happens: the old containers stop, the new
+ones start, nginx first, then Caddy. Plain configuration changes do not
+recreate them: nginx and Caddy reload in place, without a gap.
+
+How long the gap lasts depends on the server: about 3 s on an idle server, and
+about 12 s seen on a busy one with many sites (both measured with an HTTPS
+probe every half second). Where the time goes on a given server can be read
+from Docker's own timestamps while a deploy runs:
+
+```bash
+# on the server, before the deploy; Ctrl-C after it
+docker events --filter label=com.docker.compose.project=edge \
+  --filter event=kill --filter event=die --filter event=start --filter event=health_status \
+  --format '{{.TimeNano}} {{.Actor.Attributes.name}} {{.Action}}'
+```
+
+The time between the old Caddy's `kill` and its `die` is its shutdown (Docker
+waits up to 10 s for open connections to finish before it forces the stop);
+between the new containers' `start` and the first answered request, their
+start-up (Caddy loading its certificates, nginx resolving its upstreams).
+
 ## Status codes when debugging
 
 Find the request in the app's access log (by time, path or `rid=`): `us=`
