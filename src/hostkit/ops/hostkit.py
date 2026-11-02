@@ -956,6 +956,9 @@ def recreate_edge(why):
     if os.path.isdir(EDGE_BEFORE):
         log(f"{why}: {problem}: putting the previous edge back")
         back = restore_edge()
+        if back:
+            # The snapshot holds certificate keys: kept only while it is needed.
+            shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
         sys.exit(f"hostkit: edge ({why}): {problem}\nhostkit: "
                  + ("the previous edge is back and healthy; nothing else was started"
                     if back else f"the previous edge did not come back healthy either: see `hostkit status`; "

@@ -458,6 +458,7 @@ def test_a_failed_edge_recreate_brings_the_previous_edge_back(switch, monkeypatc
     assert ups == [PROXY_EDGE, CADDY_EDGE]                           # new tried, previous started again
     assert (switch.stacks / "edge" / "compose.yml").read_text() == CADDY_EDGE
     assert (switch.root / "config" / "edge" / "nginx" / "nginx.conf").read_text() == "CADDY MODE"
+    assert not os.path.exists(ops.EDGE_BEFORE)                      # back and healthy: no copy of the keys left
 
 
 def test_an_unhealthy_new_edge_is_replaced_by_the_previous_one(switch, monkeypatch):
