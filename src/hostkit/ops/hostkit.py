@@ -1512,7 +1512,7 @@ def cmd_drift(_):
     ignore_file = os.path.join(STACKS, "drift-ignore.txt")
     ignore = [p.strip() for p in open(ignore_file) if p.strip() and not p.startswith("#")] \
         if os.path.exists(ignore_file) else []
-    out = [line for line in out if not any(fnmatch.fnmatch(line.split(":")[0], g) for g in ignore)]
+    out = drift_not_ignored(out, ignore)
     commit = open(os.path.join(STACKS, "MANIFEST.commit")).read().strip() if os.path.exists(
         os.path.join(STACKS, "MANIFEST.commit")) else "unknown"
     print(f"deployed from {commit}")
@@ -1522,6 +1522,13 @@ def cmd_drift(_):
         print(f"{len(out)} difference(s)")
         sys.exit(1)
     print("no drift")
+
+
+def drift_not_ignored(lines, patterns):
+    """The drift lines no `drift.ignore` pattern covers. A pattern is matched
+    against what comes before a line's first ':' — a path, or `container
+    <name>` for a container that no stack started (e.g. a tunnel)."""
+    return [line for line in lines if not any(fnmatch.fnmatch(line.split(":")[0], g) for g in patterns)]
 
 
 def main():

@@ -474,3 +474,12 @@ def test_a_healthy_recreate_leaves_no_snapshot(switch, monkeypatch, tmp_path):
     failing_compose(switch, monkeypatch, fail_up=0)
     ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
     assert not (tmp_path / "edge-before-recreate").exists()
+
+
+def test_drift_ignore_covers_paths_and_containers_no_stack_started():
+    lines = ["container tunnel: not from any deployed stack (project none)",
+             "container stray-1: not from any deployed stack (project none)",
+             "/srv/p/stacks/shop/compose.yml.rollback: not in the deployment",
+             "/srv/p/config/edge/nginx/nginx.conf: changed since deploy"]
+    kept = ops.drift_not_ignored(lines, ["container tunnel", "*.rollback"])
+    assert kept == [lines[1], lines[3]]

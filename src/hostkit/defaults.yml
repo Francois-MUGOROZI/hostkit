@@ -301,8 +301,10 @@ app:
     tmp_size: 64m
     writable: {}
 
-# The daily drift check (hostkit drift). `ignore`: path patterns (shell globs) it
-# does not report, e.g. a rollback copy kept on purpose until a date.
+# The daily drift check (hostkit drift). `ignore`: what it does not report, as
+# shell globs matched against the start of a report line: a path (a rollback
+# copy kept on purpose until a date), or `container <name>` for a container no
+# stack started (a tunnel run on its own, see docs/edge.md).
 drift:
   ignore: []
 

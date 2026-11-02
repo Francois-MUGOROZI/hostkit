@@ -75,6 +75,15 @@ hostkit:
     edge: {tls: proxy, trusted_proxies: [172.23.0.250/32]}
   ```
 
+  `hostkit drift` reports a container no stack started
+  ("container tunnel: not from any deployed stack"). Expected; to keep the
+  daily check quiet, name it in the server's settings:
+
+  ```yaml
+  hostkit:
+    drift: {ignore: ["container tunnel"]}
+  ```
+
   Avoid trusting a Docker gateway address instead (a proxy running on the
   host, reaching nginx through the published port, arrives from one, e.g.
   `172.20.0.1`): every process on the host and every container that
