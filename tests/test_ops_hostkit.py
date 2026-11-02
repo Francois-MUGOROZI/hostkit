@@ -483,3 +483,10 @@ def test_drift_ignore_covers_paths_and_containers_no_stack_started():
              "/srv/p/config/edge/nginx/nginx.conf: changed since deploy"]
     kept = ops.drift_not_ignored(lines, ["container tunnel", "*.rollback"])
     assert kept == [lines[1], lines[3]]
+
+
+def test_no_minio_client_alias_keeps_the_old_name():
+    import re
+    text = open(os.path.join(HERE, "..", "src", "hostkit", "ops", "hostkit.py")).read()
+    assert re.findall(r"\bkit(root|check)\b", text) == []
+    assert "mc alias set hostkitroot" in text and "mc alias set hostkitcheck" in text

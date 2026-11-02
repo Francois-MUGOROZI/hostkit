@@ -398,8 +398,8 @@ def engine_sql(engine, svc, script):
 
 
 def minio(svc, script):
-    return in_engine(svc, 'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
-                          f">/dev/null && {script}; r=$?; mc alias remove kitroot >/dev/null 2>&1; exit $r")
+    return in_engine(svc, 'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
+                          f">/dev/null && {script}; r=$?; mc alias remove hostkitroot >/dev/null 2>&1; exit $r")
 
 
 def drop_data(app, ns, keep_credentials):
@@ -413,19 +413,19 @@ def drop_data(app, ns, keep_credentials):
             continue
         if engine == "minio":
             if keep_credentials:
-                r = minio(svc, f"mc rm --recursive --force kitroot/{n['bucket']} >/dev/null 2>&1; "
-                               f"mc stat kitroot/{n['bucket']} >/dev/null")
+                r = minio(svc, f"mc rm --recursive --force hostkitroot/{n['bucket']} >/dev/null 2>&1; "
+                               f"mc stat hostkitroot/{n['bucket']} >/dev/null")
             else:
                 # The app's access key, from its env file (the MinIO image has no
                 # text tools to look it up there); read before the file goes.
                 keys = [c[0] for spec in n.get("env", []) for c in
                         [creds_from(engine, spec, env_file(os.path.join(n["app_dir"], spec["file"])))] if c]
-                r = in_engine(svc, 'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
-                              f">/dev/null && mc rb --force kitroot/{n['bucket']} >/dev/null 2>&1; "
-                              'while IFS= read -r K; do [ -n "$K" ] && mc admin user remove kitroot "$K" >/dev/null; done; '
-                              f"mc admin policy remove kitroot {app}-rw >/dev/null 2>&1; "
-                              f"mc stat kitroot/{n['bucket']} >/dev/null 2>&1 && r=1 || r=0; "
-                              "mc alias remove kitroot >/dev/null 2>&1; exit $r",
+                r = in_engine(svc, 'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
+                              f">/dev/null && mc rb --force hostkitroot/{n['bucket']} >/dev/null 2>&1; "
+                              'while IFS= read -r K; do [ -n "$K" ] && mc admin user remove hostkitroot "$K" >/dev/null; done; '
+                              f"mc admin policy remove hostkitroot {app}-rw >/dev/null 2>&1; "
+                              f"mc stat hostkitroot/{n['bucket']} >/dev/null 2>&1 && r=1 || r=0; "
+                              "mc alias remove hostkitroot >/dev/null 2>&1; exit $r",
                               stdin="".join(k + "\n" for k in keys))
             what = "emptied" if keep_credentials else "deleted with its user"
         else:
@@ -1097,9 +1097,9 @@ ENGINE = {
         "login": lambda n: 'IFS= read -r PW; REDISCLI_AUTH="$PW" redis-cli --no-auth-warning PING | grep -q PONG',
     },
     "minio": {
-        "login": lambda n: ("IFS= read -r A; IFS= read -r B; mc alias set kitcheck http://localhost:9000 "
-                            f"\"$A\" \"$B\" >/dev/null && mc ls kitcheck/{n['bucket']} >/dev/null; "
-                            "r=$?; mc alias remove kitcheck >/dev/null 2>&1; exit $r"),
+        "login": lambda n: ("IFS= read -r A; IFS= read -r B; mc alias set hostkitcheck http://localhost:9000 "
+                            f"\"$A\" \"$B\" >/dev/null && mc ls hostkitcheck/{n['bucket']} >/dev/null; "
+                            "r=$?; mc alias remove hostkitcheck >/dev/null 2>&1; exit $r"),
     },
 }
 
@@ -1132,9 +1132,9 @@ def provision_one(app, engine, n, check):
                 return [f"{n['database']} / {n['user']} missing on {svc}"]
             problems += create(app, engine, n)
     elif engine == "minio":
-        r = in_engine(svc, 'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
-                           f'>/dev/null && mc stat kitroot/{n["bucket"]} >/dev/null 2>&1 && echo yes || echo no; '
-                           'mc alias remove kitroot >/dev/null 2>&1')
+        r = in_engine(svc, 'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
+                           f'>/dev/null && mc stat hostkitroot/{n["bucket"]} >/dev/null 2>&1 && echo yes || echo no; '
+                           'mc alias remove hostkitroot >/dev/null 2>&1')
         if r.stdout.strip() != "yes":
             if check:
                 return [f"bucket {n['bucket']} missing on {svc}"]
@@ -1181,13 +1181,13 @@ def create(app, engine, n):
         policy = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": ["s3:*"],
                              "Resource": [f"arn:aws:s3:::{n['bucket']}", f"arn:aws:s3:::{n['bucket']}/*"]}]})
         r = in_engine(n["service"], "IFS= read -r A; IFS= read -r B; IFS= read -r P; "
-                      'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && '
-                      f"mc mb --ignore-existing kitroot/{n['bucket']} >/dev/null && "
+                      'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && '
+                      f"mc mb --ignore-existing hostkitroot/{n['bucket']} >/dev/null && "
                       f"printf %s \"$P\" > /tmp/hostkit-policy.json && "
-                      f"mc admin policy create kitroot {app}-rw /tmp/hostkit-policy.json >/dev/null && "
-                      'mc admin user add kitroot "$A" "$B" >/dev/null && '
-                      f"mc admin policy attach kitroot {app}-rw --user \"$A\" >/dev/null; "
-                      "r=$?; rm -f /tmp/hostkit-policy.json; mc alias remove kitroot >/dev/null 2>&1; exit $r",
+                      f"mc admin policy create hostkitroot {app}-rw /tmp/hostkit-policy.json >/dev/null && "
+                      'mc admin user add hostkitroot "$A" "$B" >/dev/null && '
+                      f"mc admin policy attach hostkitroot {app}-rw --user \"$A\" >/dev/null; "
+                      "r=$?; rm -f /tmp/hostkit-policy.json; mc alias remove hostkitroot >/dev/null 2>&1; exit $r",
                       stdin=f"{access}\n{secret_key}\n{policy}\n")
         if r.returncode != 0:
             return [f"creating bucket {n['bucket']} failed: {r.stderr.strip()[:200]}"]
