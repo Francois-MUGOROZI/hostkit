@@ -163,7 +163,7 @@ mongo_pass() {
       --authenticationDatabase admin --archive --drop "$@"' _ "$@" \
     < "$STAGING/mongo/all.archive" > "$WORK/mongorestore-$name.log" 2>&1 && return 0
   # mongorestore's own error ("Failed: …"), not its closing summary line.
-  log "mongo ($name): $(grep -E 'Failed:|error' "$WORK/mongorestore-$name.log" | grep -v 'document(s) restored' | tail -1 | cut -f2)"
+  log "mongo ($name): $(grep -iE 'Failed:|error' "$WORK/mongorestore-$name.log" | grep -v 'document(s) restored' | tail -1 | cut -f2)"
   return 1
 }
 

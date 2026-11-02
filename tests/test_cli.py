@@ -811,3 +811,9 @@ def test_the_example_says_its_acme_contact_must_be_replaced():
 def test_the_upgrade_note_says_the_old_caches_can_go():
     note = (HOME.parents[1] / "docs" / "upgrade-0.3.md").read_text()
     assert "~/.cache/kit-fetch-logs" in note and "delete them" in note
+
+
+def test_a_docker_error_during_a_mongo_restore_is_reported_whatever_its_case(tmp_path):
+    r = mongo_harness(tmp_path, 'echo "Error response from daemon: No such container: c1" >&2\nexit 1\n')
+    assert r.returncode != 0
+    assert "mongo (data): Error response from daemon: No such container: c1" in r.stdout
