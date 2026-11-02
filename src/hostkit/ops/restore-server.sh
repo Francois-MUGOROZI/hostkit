@@ -230,7 +230,11 @@ start() {
   done < <(stacks)
   log "edge"
   hostkit up edge --pull never || true
-  log "start complete"
+  # The work copy holds the whole backup (env files and dumps included): it
+  # goes once the restore is done. A failed run stops above and keeps it for
+  # another `start`.
+  rm -rf "$WORK"
+  log "start complete (work copy $WORK removed)"
   hostkit status
 }
 

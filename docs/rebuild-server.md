@@ -65,7 +65,9 @@ the secrets file, or `--secrets-from` another server), then:
    database with its logins, the volumes;
 4. sets up alerts and the security checks (`host.yml --tags
    monitoring,security`), then cuts the internet if `--isolate`;
-5. starts the stacks (`hostkit-restore start`);
+5. starts the stacks (`hostkit-restore start`), then removes its work copy
+   of the backup (`/var/lib/hostkit-restore`, env files included); a run that
+   fails keeps it for another `start`;
 6. deploys the server folder's exact state (`hostkit deploy`);
 7. requests every site at the new address, without using DNS
    (`hostkit check-server`);

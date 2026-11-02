@@ -63,7 +63,7 @@ changed.
 On the server, nothing may still carry the old name:
 
 ```bash
-find /etc /var /usr/local -xdev \( -path /var/lib/docker -o -path /var/lib/containerd -o -path /var/lib/hostkit-restore \) -prune -o \
+find /etc /var /usr/local -xdev \( -path /var/lib/docker -o -path /var/lib/containerd \) -prune -o \
   \( -name kit -o -name 'kit-*' -o -name 'kit.*' -o -name kit-core.conf \) -print
 find <root_dir> -xdev \( -path '<root_dir>/apps' \) -prune -o \( -name kit -o -name 'kit-*' -o -name 'kit.*' -o -name '.kit-*' \) -print
 grep -lE '(^|[^a-z])kit\.yml|(^|[^A-Z_])KIT_' <root_dir>/stacks/*/.env
@@ -77,9 +77,7 @@ restic snapshots --host <backup host> --tag kit-backup --tag kit-final --tag kit
 Each prints nothing (restic: no snapshots). One exception is expected: an
 app removed from the repository but not destroyed yet (its deploy waits for
 `-e hostkit_confirm_remove=<app>`) keeps its old `kit.yml`, `.env` and labels
-until it is destroyed. (`/var/lib/hostkit-restore`, left out above, is a
-rebuild's working copy of the snapshot it restored: one made before 0.3.0
-keeps its old paths there.) Then `hostkit drift` is clean,
+until it is destroyed. Then `hostkit drift` is clean,
 `systemctl list-timers 'hostkit*'` shows the next runs, every site answers,
 and the next nightly backup succeeds.
 

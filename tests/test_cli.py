@@ -725,3 +725,34 @@ def test_backup_retag_shows_restics_error(tmp_path):
                        env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "restic snapshots failed: Fatal: wrong password" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def start_env(tmp_path, fail_networks=False):
+    """restore-server.sh start with hostkit/docker stubbed, after a fetch."""
+    root, work, stub = tmp_path / "root", tmp_path / "work", tmp_path / "stub"
+    (root / "stacks").mkdir(parents=True)
+    (root / "stacks" / "ORDER").write_text("services app edge\n")
+    (work / "var" / "lib" / "hostkit-backup" / "staging").mkdir(parents=True)
+    (work / "srv" / "app.env").parent.mkdir(parents=True)
+    (work / "srv" / "app.env").write_text("SECRET=x\n")
+    stub.mkdir()
+    (stub / "hostkit").write_text(f'#!/bin/sh\n[ "$1" = networks ] && {"exit 1" if fail_networks else ":"}\nexit 0\n')
+    (stub / "docker").write_text("#!/bin/sh\nexit 0\n")
+    for p in stub.iterdir():
+        p.chmod(0o755)
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_ROOT_DIR=str(root),
+               HOSTKIT_RESTORE_WORK=str(work))
+    return work, env
+
+
+def test_a_finished_restore_removes_its_work_copy(tmp_path):
+    work, env = start_env(tmp_path)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "start"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not work.exists() and "work copy" in r.stdout and "removed" in r.stdout
+
+
+def test_a_failed_restore_keeps_its_work_copy_for_another_start(tmp_path):
+    work, env = start_env(tmp_path, fail_networks=True)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "start"], env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and (work / "srv" / "app.env").exists()
