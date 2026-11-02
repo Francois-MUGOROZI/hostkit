@@ -1,0 +1,5 @@
+# restic 0.16.4, real output of `restic cat config` (stderr), exit code:
+1
+Fatal: unable to open config file: Stat: Get "http://r42minio:9000/bucket/?location=": dial tcp: lookup r42minio on 127.0.0.11:53: no such host
+Is there a repository at the following location?
+s3:http://r42minio:9000/bucket/newprefix

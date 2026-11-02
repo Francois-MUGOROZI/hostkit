@@ -72,16 +72,19 @@
   notify: Reload systemd
 
 # Created only when restic says there is no repository there: exit code 10
-# (restic 0.17+) or its "Is there a repository" hint (0.16, Ubuntu 24.04).
-# Any other error (access denied, a provider's daily cap, the network) stops
-# here with restic's message: the repository may well exist.
+# (restic 0.17+), or on 0.16 (Ubuntu 24.04) its config read failing because
+# the file is not there (local: "no such file or directory"; S3: "The
+# specified key does not exist."). 0.16 prints its "Is there a repository"
+# hint after any read error, so the hint alone proves nothing. Any other
+# error (access denied, a provider's daily cap, the network, a missing
+# bucket) stops here with restic's message: the repository may well exist.
 - name: Initialise the repository if it does not exist yet
   ansible.builtin.shell: |
     set -a; . {{ backup_env_file | quote }}; set +a
     err="$(restic cat config 2>&1 >/dev/null)" && rc=0 || rc=$?
     if [ "$rc" -eq 0 ]; then
       echo "repository exists"
-    elif [ "$rc" -eq 10 ] || grep -q "Is there a repository at the following location" <<<"$err"; then
+    elif [ "$rc" -eq 10 ] || grep -qE '^Fatal: unable to open config file: (stat .*/config: no such file or directory|Stat: The specified key does not exist\.)$' <<<"$err"; then
       restic init
     else
       echo "the backup repository could not be read, so it was not created (it may exist): $err" >&2

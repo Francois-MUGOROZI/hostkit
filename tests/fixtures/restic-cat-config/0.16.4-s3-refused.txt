@@ -1,0 +1,5 @@
+# restic 0.16.4, real output of `restic cat config` (stderr), exit code:
+1
+Fatal: unable to open config file: Stat: Get "http://127.0.0.1:1/bucket/?location=": dial tcp 127.0.0.1:1: connect: connection refused
+Is there a repository at the following location?
+s3:http://127.0.0.1:1/bucket

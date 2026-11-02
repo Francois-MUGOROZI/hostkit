@@ -1,0 +1,5 @@
+# restic 0.16.4, real output of `restic cat config` (stderr), exit code:
+1
+Fatal: unable to open config file: Head "http://:***@127.0.0.1:1/config": dial tcp 127.0.0.1:1: connect: connection refused
+Is there a repository at the following location?
+rest:http://127.0.0.1:1/

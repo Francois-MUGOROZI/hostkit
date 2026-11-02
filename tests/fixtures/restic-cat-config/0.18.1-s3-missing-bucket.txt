@@ -1,0 +1,8 @@
+# restic 0.18.1, real output of `restic cat config` (stderr), cut short by a 90 s timeout while restic was still retrying; exit code:
+1
+Stat(<config/>) returned error, retrying after 589.373756ms: Stat: The specified bucket does not exist
+Stat(<config/>) returned error, retrying after 1.007822049s: Stat: The specified bucket does not exist
+Stat(<config/>) returned error, retrying after 4.087071291s: Stat: The specified bucket does not exist
+Stat(<config/>) returned error, retrying after 7.110476829s: Stat: The specified bucket does not exist
+Stat(<config/>) returned error, retrying after 18.205622222s: Stat: The specified bucket does not exist
+Stat(<config/>) returned error, retrying after 23.638134657s: Stat: The specified bucket does not exist

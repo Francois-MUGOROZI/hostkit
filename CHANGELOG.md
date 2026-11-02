@@ -11,9 +11,11 @@ folder renders the same files as with 0.3.0.
 
 ### Fixed
 - The backup role creates the restic repository only when restic says there
-  is none. Any other error (access refused, a provider's daily cap, the
-  network) stops the host setup with restic's message, instead of trying to
-  create a repository that may well exist.
+  is none: exit code 10 (restic 0.17+), or on 0.16 a config file that is not
+  there (local folder, or S3's "key does not exist"). Any other error (access
+  refused, a wrong key, a missing bucket, a provider's daily cap, the network)
+  stops the host setup with restic's message, instead of trying to create a
+  repository that may well exist.
 - MongoDB restores no longer fail their first attempt on a fresh server: the
   data goes first, users and roles last (replacing the root user ended the
   restore's own session). A failed restore reports mongorestore's own error.

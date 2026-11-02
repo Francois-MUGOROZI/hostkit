@@ -1,0 +1,5 @@
+# restic 0.18.1, real output of `restic cat config` (stderr), exit code:
+10
+Fatal: repository does not exist: unable to open config file: stat /tmp/empty/config: no such file or directory
+Is there a repository at the following location?
+/tmp/empty
