@@ -48,6 +48,7 @@ cp -R "$(hostkit path)/examples/hello-server" ./my-server && chmod -R u+w ./my-s
 #    (chmod: files copied from the install keep its modes, which may be read-only)
 #    edit my-server/hosts.yml (address) and my-server/host_vars/my-server.yml
 #    (ssh_admin_keys, hostkit.edge.acme_email, the engines), and my-server/apps/
+#    acme_email must be a real address: Let's Encrypt refuses example.com
 
 # 2. Write my-server/rendered/ from the settings and apps, and read the diff
 hostkit render my-server

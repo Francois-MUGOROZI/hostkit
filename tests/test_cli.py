@@ -799,3 +799,9 @@ def test_the_wheel_check_allows_a_slow_package_index():
     text = (HOME.parents[1] / "scripts" / "wheel-check.sh").read_text()
     assert 'export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-300}"' in text
     assert text.index("UV_HTTP_TIMEOUT") < text.index("\"$UV\" tool install")
+
+
+def test_the_example_says_its_acme_contact_must_be_replaced():
+    settings = (EXAMPLE / "host_vars" / "my-server.yml").read_text()
+    assert "Let's Encrypt refuses example.com" in settings
+    assert "acme_email must be a real address" in (HOME.parents[1] / "README.md").read_text()
