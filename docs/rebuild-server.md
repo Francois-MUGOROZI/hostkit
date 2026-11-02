@@ -86,6 +86,19 @@ Reports go to `<server-folder>/.rebuild/` (git should ignore it).
 Backups stay off until then, so the new server cannot upload itself as the
 "latest" snapshot before you have checked it.
 
+### Restores and a provider's daily caps
+
+A restore downloads the whole snapshot. On a storage account with daily caps
+(Backblaze B2's free daily download and Class B transaction allowances, for
+example), one full restore, or a couple of rehearsals, can use up the day's
+allowance. From then until the provider resets it (00:00 UTC for B2), every
+call to the repository is refused: the nightly backup, the hourly log copy,
+`fetch-logs`, and the host setup's repository check all fail with an
+"Access Denied" or "cap exceeded" error from restic. The host setup then stops
+with that message rather than creating a repository (since 0.3.1). The fix is
+to raise the cap in the provider's console (or wait for the reset); plan
+rehearsals of large servers with that in mind.
+
 ## A new server (no backup)
 
 ```bash

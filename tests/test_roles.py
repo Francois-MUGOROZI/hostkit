@@ -282,3 +282,35 @@ def test_lifted_lockdowns_partial_rules_and_old_wiped_markers(tmp_path):
     assert "r32 after-on=4 status=on" in out and "r32 after-off=0" in out
     assert "r32 persist=failed" in out and "will be applied" not in out
     assert "r30 check=old" in out and "r30 markers=.hostkit-wiped" in out
+
+
+INIT_RESTIC = {
+    "exists": "exit 0",
+    "missing-0.16": ("echo 'Fatal: unable to open config file: Stat: The specified key does not exist.' >&2; "
+                     "echo 'Is there a repository at the following location?' >&2; exit 1"),
+    "missing-0.17": "echo 'Fatal: repository does not exist' >&2; exit 10",
+    "denied": "echo 'Fatal: unable to open config file: Stat: Access Denied.' >&2; exit 1",
+    "capped": "echo 'Fatal: unable to open config file: Stat: Download cap exceeded.' >&2; exit 1",
+}
+
+
+@pytest.mark.parametrize("case", sorted(INIT_RESTIC))
+def test_the_backup_repository_is_created_only_when_restic_says_it_does_not_exist(tmp_path, case):
+    task = next(t for t in tasks("backup") if t.get("name") == "Initialise the repository if it does not exist yet")
+    env = tmp_path / "backup.env"
+    env.write_text("RESTIC_REPOSITORY=s3:x\n")
+    script = task["ansible.builtin.shell"].replace("{{ backup_env_file | quote }}", str(env))
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "restic").write_text(f'#!/bin/sh\ncase "$1" in\n  init) echo "created restic repository x"; exit 0 ;;\n'
+                                 f'  cat) {INIT_RESTIC[case]} ;;\nesac\n')
+    (stub / "restic").chmod(0o755)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env={"PATH": f"{stub}:/usr/bin:/bin"})
+    if case == "exists":
+        assert r.returncode == 0 and r.stdout.strip() == "repository exists"
+    elif case.startswith("missing"):
+        assert r.returncode == 0 and "created restic repository" in r.stdout
+    else:
+        assert r.returncode == 1 and "created" not in r.stdout
+        assert "could not be read, so it was not created" in r.stderr and "Fatal: unable to open config file" in r.stderr
