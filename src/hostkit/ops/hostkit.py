@@ -888,21 +888,79 @@ def nginx_apply(staged, plan, staged_certs, reload=True):
     log("nginx reloaded")
 
 
+# The edge as it ran before a recreate (compose file, stack .env, nginx config,
+# certificates), kept outside what drift tracks until the new one is healthy.
+EDGE_BEFORE = os.path.join(os.path.dirname(IMAGES_STATE), "edge-before-recreate")
+
+
+def mirror(src, dst):
+    """dst's files replaced by src's (dst itself kept: it may be bind-mounted)."""
+    os.makedirs(dst, exist_ok=True)
+    keep = set()
+    for d, _, fs in os.walk(src):
+        rel = os.path.relpath(d, src)
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        for f in fs:
+            keep.add(os.path.normpath(os.path.join(rel, f)))
+            shutil.copy2(os.path.join(d, f), os.path.join(dst, rel, f))
+    for d, _, fs in os.walk(dst):
+        for f in fs:
+            if os.path.normpath(os.path.relpath(os.path.join(d, f), dst)) not in keep:
+                os.remove(os.path.join(d, f))
+
+
+def snapshot_edge():
+    """Keeps the running edge's definition before an install that recreates it."""
+    shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
+    os.makedirs(EDGE_BEFORE, mode=0o700)
+    for f in ("compose.yml", ".env"):
+        if os.path.exists(os.path.join(STACKS, "edge", f)):
+            shutil.copy2(os.path.join(STACKS, "edge", f), os.path.join(EDGE_BEFORE, f))
+    for name in ("nginx", "certs"):
+        live = os.path.join(ROOT, "config", "edge", name)
+        if os.path.isdir(live):
+            shutil.copytree(live, os.path.join(EDGE_BEFORE, name), symlinks=True)
+
+
+def restore_edge():
+    """Puts the snapshot back and starts the previous edge again."""
+    for f in ("compose.yml", ".env"):
+        if os.path.exists(os.path.join(EDGE_BEFORE, f)):
+            shutil.copy2(os.path.join(EDGE_BEFORE, f), os.path.join(STACKS, "edge", f))
+    mirror(os.path.join(EDGE_BEFORE, "nginx"), os.path.join(ROOT, "config", "edge", "nginx"))
+    if os.path.isdir(os.path.join(EDGE_BEFORE, "certs")):
+        fill_certs(os.path.join(EDGE_BEFORE, "certs"))
+    r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
+    return r.returncode == 0 and wait_healthy("edge", 240)
+
+
 def recreate_edge(why):
     """The running edge cannot take the new config (edge.tls changed, or it
     mounts the layout from before hostkit 0.3.0): it is recreated at once,
     before any other stack starts, so the old edge never runs with the new
-    config and a deploy that stops early leaves no edge that cannot restart."""
+    config and a deploy that stops early leaves no edge that cannot restart.
+    If the new edge does not come up healthy, the previous one is put back
+    (snapshot_edge, taken before the install) and the deploy stops."""
     if not edge_containers():
         log(f"{why}: the edge is not running; it starts with the deploy")
+        shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
         return
     log(f"{why}: recreating the edge now")
     cmd_volumes(None)
     r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
-    if r.returncode != 0:
-        sys.exit(f"hostkit: edge: compose up failed ({why}):\n{r.stderr.strip()}")
-    if not wait_healthy("edge", 240):
-        sys.exit(f"hostkit: the edge is not healthy after the recreate ({why}): see `hostkit status`")
+    problem = (f"compose up failed: {r.stderr.strip()}" if r.returncode != 0
+               else None if wait_healthy("edge", 240) else "the new edge is not healthy (see `hostkit status`)")
+    if problem is None:
+        shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
+        return
+    if os.path.isdir(EDGE_BEFORE):
+        log(f"{why}: {problem}: putting the previous edge back")
+        back = restore_edge()
+        sys.exit(f"hostkit: edge ({why}): {problem}\nhostkit: "
+                 + ("the previous edge is back and healthy; nothing else was started"
+                    if back else f"the previous edge did not come back healthy either: see `hostkit status`; "
+                                 f"its definition is in {EDGE_BEFORE}"))
+    sys.exit(f"hostkit: edge ({why}): {problem}")
 
 
 def cmd_nginx(a):
@@ -1228,6 +1286,8 @@ def cmd_install(a):
     staged_certs = None
     if (nginx_changed or new_certs) and not a.dry_run:
         staged_certs = nginx_test(staged, certs, nginx_image(os.path.dirname(new_compose)))
+    if recreate and not a.dry_run:
+        snapshot_edge()
     changed = []
     for d, _, fs in os.walk(src):
         rel = os.path.relpath(d, src)

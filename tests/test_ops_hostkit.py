@@ -315,6 +315,7 @@ def switch(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "ROOT", str(root))
     monkeypatch.setattr(ops, "STACKS", str(stacks))
     monkeypatch.setattr(ops, "CERTS_LIVE", str(root / "config" / "edge" / "certs"))
+    monkeypatch.setattr(ops, "EDGE_BEFORE", str(tmp_path / "edge-before-recreate"))
     monkeypatch.setattr(ops, "lifecycle_plan", lambda src=None: [])
     monkeypatch.setattr(ops, "nginx_image", lambda d: "nginx:test")
     monkeypatch.setattr(ops, "edge_containers", lambda: {"nginx": {
@@ -430,3 +431,46 @@ def test_a_down_app_emptied_before_0_3_0_is_not_planned_again(tmp_path, monkeypa
     monkeypatch.setattr(ops, "STACKS", str(stacks))
     monkeypatch.setattr(ops, "stray_stacks", lambda listed: [])
     assert ops.lifecycle_plan() == [("down", "fresh")]
+
+
+
+def failing_compose(switch, monkeypatch, fail_up=1, healthy=(True,)):
+    """compose stub whose first `fail_up` ups fail; wait_healthy answers `healthy` in turn."""
+    ups, answers = [], list(healthy)
+
+    def compose(stack, *args, **kw):
+        if args[0] == "up":
+            ups.append((switch.stacks / "edge" / "compose.yml").read_text())
+            rc = 1 if len(ups) <= fail_up else 0
+            return types.SimpleNamespace(returncode=rc, stdout="", stderr="no such image" if rc else "")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(ops, "compose", compose)
+    monkeypatch.setattr(ops, "wait_healthy", lambda s, t: answers.pop(0) if answers else True)
+    return ups
+
+
+def test_a_failed_edge_recreate_brings_the_previous_edge_back(switch, monkeypatch):
+    docker_stub(monkeypatch, switch.events)
+    ups = failing_compose(switch, monkeypatch, fail_up=1)
+    with pytest.raises(SystemExit) as e:
+        ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert "compose up failed: no such image" in str(e.value) and "the previous edge is back and healthy" in str(e.value)
+    assert ups == [PROXY_EDGE, CADDY_EDGE]                           # new tried, previous started again
+    assert (switch.stacks / "edge" / "compose.yml").read_text() == CADDY_EDGE
+    assert (switch.root / "config" / "edge" / "nginx" / "nginx.conf").read_text() == "CADDY MODE"
+
+
+def test_an_unhealthy_new_edge_is_replaced_by_the_previous_one(switch, monkeypatch):
+    docker_stub(monkeypatch, switch.events)
+    ups = failing_compose(switch, monkeypatch, fail_up=0, healthy=(False, True))
+    with pytest.raises(SystemExit) as e:
+        ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert "the new edge is not healthy" in str(e.value) and "previous edge is back" in str(e.value)
+    assert ups == [PROXY_EDGE, CADDY_EDGE]
+
+
+def test_a_healthy_recreate_leaves_no_snapshot(switch, monkeypatch, tmp_path):
+    docker_stub(monkeypatch, switch.events)
+    failing_compose(switch, monkeypatch, fail_up=0)
+    ops.cmd_install(types.SimpleNamespace(bundle=str(switch.bundle), confirm_remove="", dry_run=False))
+    assert not (tmp_path / "edge-before-recreate").exists()
