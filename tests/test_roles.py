@@ -316,3 +316,21 @@ def test_the_backup_repository_is_created_only_when_restic_says_it_does_not_exis
     else:
         assert r.returncode == 1 and "created" not in r.stdout
         assert "could not be read, so it was not created" in r.stderr and "Fatal: unable to open config file" in r.stderr
+
+
+def test_the_lockdown_counts_only_its_own_rules_by_their_whole_comment(tmp_path):
+    rules = [
+        '-A DOCKER-USER -o eth0 -m comment --comment hostkit-egress-lockdown -j DROP',
+        '-A OUTPUT -o eth0 -m comment --comment "hostkit-egress-lockdown" -j DROP',
+        '-A OUTPUT -o eth0 -m comment --comment hostkit-egress-lockdown-old -j DROP',     # another name
+        '-A OUTPUT -o eth0 -m comment --comment "hostkit-egress-lockdown -j DROP',        # unbalanced quote
+        '-A OUTPUT -o eth0 -m comment --comment kit-egress-lockdown -j DROP',             # 0.2.0's tag
+    ]
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (tmp_path / "rules").write_text("\n".join(rules) + "\n")
+    (stub / "iptables").write_text(f'#!/bin/sh\n[ "$1" = -S ] && cat {tmp_path / "rules"}\nexit 0\n')
+    (stub / "iptables").chmod(0o755)
+    r = subprocess.run(["bash", str(HOME / "ops" / "egress-lockdown.sh"), "status"], capture_output=True, text=True,
+                       env={"PATH": f"{stub}:/usr/bin:/bin"})
+    assert r.returncode == 0 and r.stdout.strip() == "partial (2 of 4 rules: run on again)"

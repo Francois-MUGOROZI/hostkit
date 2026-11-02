@@ -21,7 +21,7 @@ TAG="hostkit-egress-lockdown"
 # SIGPIPE and the whole test read as false.
 # The whole comment: kit-egress-lockdown is also a substring of
 # hostkit-egress-lockdown (0.2.0's name, during the 0.3.0 rename).
-ours() { iptables -S | grep -E -- "--comment \"?$TAG\"?( |$)" || true; }
+ours() { iptables -S | grep -E -- "--comment ($TAG|\"$TAG\")( |\$)" || true; }
 count() { local n; n="$(ours | grep -c .)" || true; echo "${n:-0}"; }
 # On means all four rules: a run cut short may have left only some.
 active() { [ "$(count)" -ge 4 ]; }
