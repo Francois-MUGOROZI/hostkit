@@ -132,7 +132,7 @@ hostkit-egress status            # on | off | partial (n of 4 rules: run on agai
 hostkit-egress persist [iface]   # also at every boot, before Docker starts
 hostkit-egress unpersist         # no longer at boot
 hostkit-egress host-open         # the host may reach out (to run hostkit host); containers stay cut off
-hostkit-egress host-close        # the host cut off again
+hostkit-egress host-close        # the host cut off again (refused when no lockdown is in place)
 ```
 
 "On" means all four rules (two for the containers, two for the host). A run

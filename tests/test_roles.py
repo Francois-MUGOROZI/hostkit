@@ -378,12 +378,16 @@ chmod +x /stub/*; export PATH=/stub:$PATH
 
 cp /ops/egress-lockdown.sh /usr/local/sbin/hostkit-egress; chmod 700 /usr/local/sbin/hostkit-egress
 echo "refused=$(hostkit-egress host-open >/dev/null 2>&1 && echo no || echo yes)"   # not locked down yet
+echo "close-refused=$(hostkit-egress host-close >/dev/null 2>&1 && echo no || echo yes) rules=$(grep -c . /rules || true)"
 hostkit-egress on ens3 >/dev/null
 hostkit-egress host-open >/dev/null
 echo "open: status=$(hostkit-egress status | cut -c1-15) containers=$(grep -c '^-A DOCKER-USER .*hostkit-egress-lockdown' /rules) host=$(grep -c '^-A OUTPUT .*hostkit-egress-lockdown' /rules)"
 echo "drop=$(grep -c '^-A DOCKER-USER -o ens3 -m comment --comment hostkit-egress-lockdown -j DROP' /rules)"
 hostkit-egress host-close >/dev/null
 echo "closed: status=$(hostkit-egress status) host=$(grep -c '^-A OUTPUT -o ens3 .*hostkit-egress-lockdown' /rules)"
+hostkit-egress host-open >/dev/null; : > /calls
+hostkit-egress on ens3 >/dev/null
+echo "on-after-open: status=$(hostkit-egress status) container-deletes=$(grep -c -- '-D DOCKER-USER' /calls || true) rules=$(grep -c hostkit-egress-lockdown /rules)"
 """
 
 
@@ -398,6 +402,8 @@ def test_host_open_lets_the_host_out_and_keeps_the_containers_cut_off(tmp_path):
     assert "refused=yes" in out
     assert "open: status=containers only containers=2 host=0" in out and "drop=1" in out
     assert "closed: status=on host=2" in out                                  # back on ens3
+    assert "close-refused=yes rules=0" in out                                 # nothing to close: says so
+    assert "on-after-open: status=on container-deletes=0 rules=4" in out      # containers' rules never lapse
 
 
 def test_host_and_deploy_bracket_their_run_for_the_security_watch(tmp_path):

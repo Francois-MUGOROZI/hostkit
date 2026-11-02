@@ -52,15 +52,26 @@ host_rules() {
 rules() { container_rules "$1"; host_rules "$1"; }
 # Our rules in one chain.
 count_in() { local n; n="$(ours | grep -c -- "^-A $1 ")" || true; echo "${n:-0}"; }
+clear_chain() {
+  local rule
+  while read -r rule; do
+    [ -n "$rule" ] || continue
+    # shellcheck disable=SC2086  # the rule's words are iptables arguments
+    iptables ${rule/#-A/-D}
+  done < <(ours | grep -- "^-A $1 " || true)
+}
 
 case "${1:-}" in
   on)
     if active; then echo "already on"; exit 0; fi
-    clear_rules                             # a partial set from a cut-short run
     # At boot Docker has not created its chain yet; it reuses an existing one.
     iptables -N DOCKER-USER 2>/dev/null || true
-    # Inserted in reverse so the ESTABLISHED exceptions sit above the DROPs.
-    rules -I
+    # Each half on its own: a complete one is left as it is (after host-open
+    # the containers' rules never lapse); a partial one (a run cut short) is
+    # cleared and set again. Inserted in reverse so the ESTABLISHED
+    # exceptions sit above the DROPs.
+    if [ "$(count_in DOCKER-USER)" -ne 2 ]; then clear_chain DOCKER-USER; container_rules -I; fi
+    if [ "$(count_in OUTPUT)" -ne 2 ]; then clear_chain OUTPUT; host_rules -I; fi
     echo "egress locked down on $IFACE"
     ;;
   off)
@@ -88,6 +99,9 @@ case "${1:-}" in
     echo "the host can reach out again; the containers stay cut off (host-close when done)"
     ;;
   host-close)
+    if [ "$(count_in DOCKER-USER)" -lt 2 ]; then
+      echo "no lockdown in place here (status: $("$0" status)): run on to cut the copy off" >&2; exit 1
+    fi
     # The interface the containers' rules name, unless one is given.
     if [ -z "${2:-}" ]; then
       IFACE="$(ours | grep -- "^-A DOCKER-USER " | grep -oE -- '-o [^ ]+' | head -1 | awk '{print $2}' || true)"
