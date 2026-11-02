@@ -75,6 +75,7 @@ echo "check1=$(bash $S check /srv/p)"
 bash $S forward /srv/p > /out1
 echo "check2=$(bash $S check /srv/p)"
 bash $S forward /srv/p > /out2
+echo "reset-failed=$(grep -c 'systemctl reset-failed kit-\*' /calls)"
 find /etc /var/lib /var/log /usr/local/sbin /srv/p -name '*kit*' -not -path '/var/lib/dpkg/*' 2>/dev/null | sort
 echo "last=$(cat /var/lib/hostkit-backup/last-success) marker=$(cat /etc/hostkit.conf)"
 cat /out2
@@ -109,6 +110,7 @@ def test_rename_script_moves_everything_once_and_back(tmp_path):
                              "/srv/p/stacks/app/.hostkit-wiped", "/var/lib/hostkit-backup", "/var/log/hostkit"], after
     assert "last=2026-10-31 marker=ROOT_DIR=/srv/p" in out
     assert "rename: nothing to rename (kit -> hostkit)" in out          # the second run
+    assert "reset-failed=1" in out                                      # old units' failed records cleared
     assert "back-last=2026-10-31" in out
     assert "rename: HOSTKIT-EGRESS removed (KIT-EGRESS in place)" in out
     assert "chains: chain-KIT-EGRESS" in out

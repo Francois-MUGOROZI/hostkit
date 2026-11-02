@@ -130,6 +130,9 @@ systemctl stop "$FROM-*" >/dev/null 2>&1 || true      # running instances of tem
 find /etc/systemd/system -name "$FROM-*" -type l -delete
 rm -rf /etc/systemd/system/"$FROM"-* "/etc/systemd/system/netdata.service.d/$FROM-core.conf"
 systemctl daemon-reload
+# A unit that failed once keeps a record after its file is gone: clear the
+# old names' records so `systemctl --failed` lists none of them.
+systemctl reset-failed "$FROM-*" >/dev/null 2>&1 || true
 log "units removed: ${units[*]:-none}"
 
 # -- folders and files
