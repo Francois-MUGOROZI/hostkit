@@ -922,16 +922,35 @@ def snapshot_edge():
             shutil.copytree(live, os.path.join(EDGE_BEFORE, name), symlinks=True)
 
 
-def restore_edge():
-    """Puts the snapshot back and starts the previous edge again."""
+def restore_edge(start=True):
+    """Puts the snapshot back and starts the previous edge again (when it was
+    running: `start`)."""
     for f in ("compose.yml", ".env"):
         if os.path.exists(os.path.join(EDGE_BEFORE, f)):
             shutil.copy2(os.path.join(EDGE_BEFORE, f), os.path.join(STACKS, "edge", f))
     mirror(os.path.join(EDGE_BEFORE, "nginx"), os.path.join(ROOT, "config", "edge", "nginx"))
     if os.path.isdir(os.path.join(EDGE_BEFORE, "certs")):
         fill_certs(os.path.join(EDGE_BEFORE, "certs"))
+    if not start:
+        return True
     r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
     return r.returncode == 0 and wait_healthy("edge", 240)
+
+
+def edge_rollback(why, problem):
+    """The previous edge back from the snapshot after anything went wrong once
+    the new edge's files were installed; then the deploy stops."""
+    if not os.path.isdir(EDGE_BEFORE):
+        sys.exit(f"hostkit: edge ({why}): {problem}")
+    log(f"{why}: {problem}: putting the previous edge back")
+    back = restore_edge(start=bool(edge_containers()))
+    if back:
+        # The snapshot holds certificate keys: kept only while it is needed.
+        shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
+    sys.exit(f"hostkit: edge ({why}): {problem}\nhostkit: "
+             + ("the previous edge is back and healthy; nothing else was started"
+                if back else f"the previous edge did not come back healthy either: see `hostkit status`; "
+                             f"its definition is in {EDGE_BEFORE}"))
 
 
 def recreate_edge(why):
@@ -946,24 +965,17 @@ def recreate_edge(why):
         shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
         return
     log(f"{why}: recreating the edge now")
-    cmd_volumes(None)
-    r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
+    try:
+        cmd_volumes(None)
+        r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
+    except SystemExit as e:
+        edge_rollback(why, f"stopped before the new edge started: {e.code}")
     problem = (f"compose up failed: {r.stderr.strip()}" if r.returncode != 0
                else None if wait_healthy("edge", 240) else "the new edge is not healthy (see `hostkit status`)")
     if problem is None:
         shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
         return
-    if os.path.isdir(EDGE_BEFORE):
-        log(f"{why}: {problem}: putting the previous edge back")
-        back = restore_edge()
-        if back:
-            # The snapshot holds certificate keys: kept only while it is needed.
-            shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
-        sys.exit(f"hostkit: edge ({why}): {problem}\nhostkit: "
-                 + ("the previous edge is back and healthy; nothing else was started"
-                    if back else f"the previous edge did not come back healthy either: see `hostkit status`; "
-                                 f"its definition is in {EDGE_BEFORE}"))
-    sys.exit(f"hostkit: edge ({why}): {problem}")
+    edge_rollback(why, problem)
 
 
 def cmd_nginx(a):
@@ -1291,49 +1303,56 @@ def cmd_install(a):
         staged_certs = nginx_test(staged, certs, nginx_image(os.path.dirname(new_compose)))
     if recreate and not a.dry_run:
         snapshot_edge()
-    changed = []
-    for d, _, fs in os.walk(src):
-        rel = os.path.relpath(d, src)
-        if rel == os.path.join("config", "edge", "nginx") or rel.startswith(os.path.join("config", "edge", "nginx") + os.sep):
-            continue
-        if rel == ".hostkit" or rel.startswith(".hostkit" + os.sep):
-            continue
-        for f in fs:
-            s_path = os.path.join(d, f)
-            r = os.path.normpath(os.path.join(rel, f))
-            dst = os.path.join("/", r) if r.startswith("etc" + os.sep) else os.path.join(ROOT, r)
-            if same(s_path, dst):
+    try:
+        changed = []
+        for d, _, fs in os.walk(src):
+            rel = os.path.relpath(d, src)
+            if rel == os.path.join("config", "edge", "nginx") or rel.startswith(os.path.join("config", "edge", "nginx") + os.sep):
                 continue
-            changed.append(dst)
+            if rel == ".hostkit" or rel.startswith(".hostkit" + os.sep):
+                continue
+            for f in fs:
+                s_path = os.path.join(d, f)
+                r = os.path.normpath(os.path.join(rel, f))
+                dst = os.path.join("/", r) if r.startswith("etc" + os.sep) else os.path.join(ROOT, r)
+                if same(s_path, dst):
+                    continue
+                changed.append(dst)
+                if a.dry_run:
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                tmp = dst + ".hostkit-new"
+                shutil.copy2(s_path, tmp)
+                os.chmod(tmp, os.stat(s_path).st_mode & 0o777)
+                os.replace(tmp, dst)
+        for c in changed:
+            print(f"{'would change' if a.dry_run else 'changed'}: {c}")
+        # A stack rendered before hostkit 0.3.0 named its overlay kit.yml; the new
+        # .env names hostkit.yml, so the old file goes once both are in place.
+        for s in sorted(os.listdir(STACKS)) if os.path.isdir(STACKS) else []:
+            legacy = os.path.join(STACKS, s, "kit.yml")
+            if os.path.exists(legacy) and os.path.exists(os.path.join(STACKS, s, "hostkit.yml")):
+                print(f"{'would remove' if a.dry_run else 'removed'}: {legacy} (renamed hostkit.yml)")
+                if not a.dry_run:
+                    os.remove(legacy)
+        if nginx_changed or new_certs:
             if a.dry_run:
-                continue
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            tmp = dst + ".hostkit-new"
-            shutil.copy2(s_path, tmp)
-            os.chmod(tmp, os.stat(s_path).st_mode & 0o777)
-            os.replace(tmp, dst)
-    for c in changed:
-        print(f"{'would change' if a.dry_run else 'changed'}: {c}")
-    # A stack rendered before hostkit 0.3.0 named its overlay kit.yml; the new
-    # .env names hostkit.yml, so the old file goes once both are in place.
-    for s in sorted(os.listdir(STACKS)) if os.path.isdir(STACKS) else []:
-        legacy = os.path.join(STACKS, s, "kit.yml")
-        if os.path.exists(legacy) and os.path.exists(os.path.join(STACKS, s, "hostkit.yml")):
-            print(f"{'would remove' if a.dry_run else 'removed'}: {legacy} (renamed hostkit.yml)")
-            if not a.dry_run:
-                os.remove(legacy)
-    if nginx_changed or new_certs:
-        if a.dry_run:
-            for f in sorted(set(before) | set(after)):
-                if before.get(f) != after.get(f):
-                    print(f"would change: {live}/{f}")
-            for f in new_certs:
-                print(f"would change: {CERTS_LIVE}/{f}")
-        else:
-            nginx_apply(staged, certs, staged_certs, reload=not recreate)
-            print(f"changed: {live}/")
-            for f in new_certs:
-                print(f"changed: {CERTS_LIVE}/{f}")
+                for f in sorted(set(before) | set(after)):
+                    if before.get(f) != after.get(f):
+                        print(f"would change: {live}/{f}")
+                for f in new_certs:
+                    print(f"would change: {CERTS_LIVE}/{f}")
+            else:
+                nginx_apply(staged, certs, staged_certs, reload=not recreate)
+                print(f"changed: {live}/")
+                for f in new_certs:
+                    print(f"changed: {CERTS_LIVE}/{f}")
+    except BaseException as e:
+        # The new edge files may be in place: the previous edge comes back.
+        if recreate and not a.dry_run:
+            cause = e.code if isinstance(e, SystemExit) else repr(e)
+            edge_rollback(recreate, f"the install stopped: {cause}")
+        raise
     if recreate:
         if a.dry_run:
             print(f"would recreate the edge: {recreate}")

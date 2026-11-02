@@ -21,8 +21,10 @@ folder renders the same files as with 0.3.0.
   restore's own session). A failed restore reports mongorestore's own error.
 - A rebuild's restore removes its work copy of the backup
   (`/var/lib/hostkit-restore`, env files included) once it has finished.
-- An edge recreation that fails (the new containers do not start or do not
-  get healthy) puts the previous edge back and stops the deploy. The copy of
+- An edge recreation that fails (anything going wrong once the new edge's
+  files are installed: the install itself, its volumes, the new containers
+  not starting or not getting healthy) puts the previous edge back, its
+  certificates included, and stops the deploy. The copy of
   the previous edge (certificate keys included) is removed once it is back.
 - The 0.3.0 rename clears the failed records of the old unit names.
 - The security watch no longer reports the files a `hostkit host` or
