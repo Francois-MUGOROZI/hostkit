@@ -4,6 +4,40 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.3.1 — 2026-11-02
+
+A patch release: nothing a server folder must contain changes, and a server
+folder renders the same files as with 0.3.0.
+
+### Fixed
+- The backup role creates the restic repository only when restic says there
+  is none. Any other error (access refused, a provider's daily cap, the
+  network) stops the host setup with restic's message, instead of trying to
+  create a repository that may well exist.
+- MongoDB restores no longer fail their first attempt on a fresh server: the
+  data goes first, users and roles last (replacing the root user ended the
+  restore's own session). A failed restore reports mongorestore's own error.
+- A rebuild's restore removes its work copy of the backup
+  (`/var/lib/hostkit-restore`, env files included) once it has finished.
+- An edge recreation that fails (the new containers do not start or do not
+  get healthy) puts the previous edge back and stops the deploy.
+- The 0.3.0 rename clears the failed records of the old unit names.
+- The security watch no longer reports the files a `hostkit host` or
+  `hostkit deploy` run writes itself (it learns them at the end of the run);
+  a file changed by anything else is still reported.
+
+### Added
+- `hostkit-egress host-open` / `host-close`: run `hostkit host` on an
+  isolated copy, the containers kept cut off. `status` names a partial
+  lockdown and the "containers only" state.
+
+### Docs
+- A provider's daily caps during a restore (rebuild-server, operations).
+- How long an edge recreation takes and how to see where the time goes.
+- A tunnel container reported by drift, and `drift.ignore` for a container.
+- The example's ACME contact must be a real address.
+- The old `~/.cache/kit*` folders can be deleted after the 0.3.0 upgrade.
+
 ## 0.3.0 — 2026-11-01
 
 One name everywhere: what hostkit puts on a server is called `hostkit` too.

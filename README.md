@@ -23,13 +23,13 @@ server beyond what the roles manage.
 ## Install
 
 ```bash
-uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.0
+uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.1
 # or run it once, without installing:
-uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.0 hostkit --version
+uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.3.1 hostkit --version
 ```
 
 To work on hostkit itself: `uv tool install --editable <checkout>`. That counts
-as a **dev build** (`0.3.0+dev.<sha>`): see [the version pin](#the-version-pin).
+as a **dev build** (`0.3.1+dev.<sha>`): see [the version pin](#the-version-pin).
 
 Prerequisites on your machine:
 
@@ -74,7 +74,7 @@ Terraform state and rebuild reports there, beside the server folder.
 A server folder names the hostkit it is operated with, in its `host_vars`:
 
 ```yaml
-hostkit_version: "0.3.0"
+hostkit_version: "0.3.1"
 ```
 
 | Operation | Another version runs it | A dev build runs it |
@@ -86,7 +86,7 @@ hostkit_version: "0.3.0"
 - `HOSTKIT_ALLOW_DEV=1` allows a dev build to change a server (with a warning).
 - Several different `hostkit_version` values in one folder are refused.
 - `hostkit --version` prints the build; each deploy records it in the server's
-  manifest (`0.3.0`, or `0.3.0+dev.<sha>[.dirty]` for a source build).
+  manifest (`0.3.1`, or `0.3.1+dev.<sha>[.dirty]` for a source build).
 
 ## Operations
 
