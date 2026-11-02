@@ -480,8 +480,9 @@ def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
     folder = tmp_path / "hello"
     shutil.copytree(EXAMPLE, folder)
     settings = folder / "host_vars" / "my-server.yml"
-    settings.write_text(settings.read_text().replace("  edge:\n    acme_email: ops@example.com\n",
-                                                     "  edge:\n    acme_email: ops@example.com\n" + MODES[mode]))
+    text = settings.read_text()
+    assert "    acme_email: ops@example.com\n" in text
+    settings.write_text(text.replace("    acme_email: ops@example.com\n", "    acme_email: ops@example.com\n" + MODES[mode]))
     (folder / "edge-responses.txt").write_text("")
     env = cli.child_env(__version__)
 
