@@ -823,6 +823,8 @@ def test_the_docs_say_what_the_watch_learns_and_where_restic_016_needs_a_hand():
     ops_doc = (HOME.parents[1] / "docs" / "operations.md").read_text()
     section = ops_doc[ops_doc.index("#### hostkit's own runs and the watch"):]
     assert "newly added to\n`security_watch_files` is learnt by the next `hostkit host` run" in section
+    assert "That last case holds only when\nthe run reaches its end" in section
+    assert "provided that run reaches its\n  end" in (HOME.parents[1] / "CHANGELOG.md").read_text()
     table = ops_doc[:ops_doc.index("#### hostkit's own runs and the watch")]
     assert table.rstrip().splitlines()[-1].startswith("|")                     # the section follows the table
     rows = table[table.index("| `security: …` from `watch`"):].rstrip().split("\n")

@@ -120,7 +120,9 @@ someone else made to a watched file *during* the run is learnt with the run's
 own, so read the list. A file that already differed from what the watch had
 learnt when the run started (changed, added or removed before it) is not
 learnt, and the next watch reports it, also when the run puts the file back
-as it was learnt (the run lists it as well). A path newly added to
+as it was learnt (the run lists it as well). That last case holds only when
+the run reaches its end: a file put back by a run that then fails, or by a run
+that a second run overlaps, is not reported. A path newly added to
 `security_watch_files` is learnt by the next `hostkit host` run (listed in its
 output), not reported as new.
 

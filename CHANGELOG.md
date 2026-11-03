@@ -33,7 +33,8 @@ folder renders the same files as with 0.3.0.
   prints that list. A change someone else makes during the run is learnt and
   listed with the run's own; a file that already differed when the run
   started (changed, added or removed before it) is still reported, also
-  when the run puts it back as it was learnt. A run
+  when the run puts it back as it was learnt, provided that run reaches its
+  end (not when it fails afterwards or a second run overlaps it). A run
   that stops early delays the watch's file comparison by up to an hour.
 
 ### Added
