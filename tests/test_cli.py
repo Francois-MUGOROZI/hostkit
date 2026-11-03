@@ -817,3 +817,15 @@ def test_a_docker_error_during_a_mongo_restore_is_reported_whatever_its_case(tmp
     r = mongo_harness(tmp_path, 'echo "Error response from daemon: No such container: c1" >&2\nexit 1\n')
     assert r.returncode != 0
     assert "mongo (data): Error response from daemon: No such container: c1" in r.stdout
+
+
+def test_the_docs_say_what_the_watch_learns_and_where_restic_016_needs_a_hand():
+    ops_doc = (HOME.parents[1] / "docs" / "operations.md").read_text()
+    section = ops_doc[ops_doc.index("#### hostkit's own runs and the watch"):]
+    assert "newly added to\n`security_watch_files` is learnt by the next `hostkit host` run" in section
+    table = ops_doc[:ops_doc.index("#### hostkit's own runs and the watch")]
+    assert table.rstrip().splitlines()[-1].startswith("|")                     # the section follows the table
+    rows = table[table.index("| `security: …` from `watch`"):].rstrip().split("\n")
+    assert all(r.startswith("|") for r in rows)                                 # no gap splits the table
+    rebuild = (HOME.parents[1] / "docs" / "rebuild-server.md").read_text()
+    assert "`rest:`, `b2:` or\n`sftp:` a new repository stops the host setup" in rebuild and "restic init" in rebuild

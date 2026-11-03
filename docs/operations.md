@@ -103,6 +103,12 @@ have their own format.
 | `outbound connection refused` | a container tried to reach the internet on a port the allowlist refuses | a real need (an API on another port): add it to `firewall_egress_allow_tcp`. Unknown: possible intrusion, read the security reports |
 | `FAILED: hostkit-drift.service` | the server differs from the deployment; the report lists how | a file changed by hand: redeploy, or bring the change into your repository. An env setting not in the `.example`: add it there. A failing credential: fix that app's env file |
 | `security: …` from `watch` | something an attacker leaves behind, or a change to logins, ports or start-up files | your own change (a new login location, a file you edited) is reported once and then learnt. Anything else: read the report, then treat it as a possible intrusion |
+| `security: …` from `files` | a system file differs from its package | reinstall the package, or list an expected difference in `security_debsums_ignore` |
+| `security: new image flaws that have a fix` | an image in use has a fixable Critical or High flaw | a platform image: move its pin ([upgrades.md](upgrades.md)). An app's image: its team rebuilds it |
+| `apps: errors or slowness lasting 30 min or more` | an app failed or was slow for real visitors (refused addresses left out) | the times and paths are in the email; the app's access log; its team |
+| `security: weekly digest` | what was refused at the edge, SSH failures, CSP reports | reading only, unless something stands out |
+| `updates installed` / `rebooting` / `back after update reboot` | the monthly security updates | nothing; `back after update reboot` lists every container's state |
+| `update run FAILED` / `reboot needed` | the update did not finish, or waits for a reboot | `/var/lib/hostkit-update/last.log`; reboot in a quiet hour: `systemctl reboot` |
 
 #### hostkit's own runs and the watch
 
@@ -113,7 +119,10 @@ end of its output ("What the security watch learnt from this run"): a change
 someone else made to a watched file *during* the run is learnt with the run's
 own, so read the list. A file that already differed from what the watch had
 learnt when the run started (changed, added or removed before it) is not
-learnt, and the next watch reports it.
+learnt, and the next watch reports it, also when the run puts the file back
+as it was learnt (the run lists it as well). A path newly added to
+`security_watch_files` is learnt by the next `hostkit host` run (listed in its
+output), not reported as new.
 
 While a run is in progress the watch leaves these files for later. A run that
 stops early (a failed task, Ctrl-C) leaves its mark: the watch compares the
@@ -121,12 +130,6 @@ files as usual once the mark is an hour old, so a change made meanwhile is
 reported up to an hour later, not missed (and the run's own writes are then
 reported once). On a 0.3.0 server, until a `hostkit host` run with 0.3.1
 installs the new `hostkit-security`, runs are reported as before.
-| `security: …` from `files` | a system file differs from its package | reinstall the package, or list an expected difference in `security_debsums_ignore` |
-| `security: new image flaws that have a fix` | an image in use has a fixable Critical or High flaw | a platform image: move its pin ([upgrades.md](upgrades.md)). An app's image: its team rebuilds it |
-| `apps: errors or slowness lasting 30 min or more` | an app failed or was slow for real visitors (refused addresses left out) | the times and paths are in the email; the app's access log; its team |
-| `security: weekly digest` | what was refused at the edge, SSH failures, CSP reports | reading only, unless something stands out |
-| `updates installed` / `rebooting` / `back after update reboot` | the monthly security updates | nothing; `back after update reboot` lists every container's state |
-| `update run FAILED` / `reboot needed` | the update did not finish, or waits for a reboot | `/var/lib/hostkit-update/last.log`; reboot in a quiet hour: `systemctl reboot` |
 
 ## Other tasks
 

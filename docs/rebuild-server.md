@@ -101,6 +101,13 @@ with that message rather than creating a repository (since 0.3.1). The fix is
 to raise the cap in the provider's console (or wait for the reset); plan
 rehearsals of large servers with that in mind.
 
+The host setup creates the repository itself only when restic says there is
+none. restic 0.17 and later say so for every backend. restic 0.16 (Ubuntu
+24.04's) is understood on a local folder and on S3 only: on `rest:`, `b2:` or
+`sftp:` a new repository stops the host setup with restic's message instead.
+Create it by hand on the server once (`set -a; . <root>/infra/backup.env;
+set +a; restic init`), then run the host setup again.
+
 ## A new server (no backup)
 
 ```bash
