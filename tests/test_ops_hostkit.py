@@ -503,7 +503,7 @@ def test_a_failure_before_the_new_edge_starts_still_brings_the_previous_one_back
     monkeypatch.setattr(ops, "cmd_volumes", lambda _: sys.exit("hostkit: volume edge_caddy_data: docker failed"))
     with pytest.raises(SystemExit) as e:
         install_switch(switch)
-    assert "stopped before the new edge started: hostkit: volume edge_caddy_data" in str(e.value)
+    assert "stopped before the new edge was up: hostkit: volume edge_caddy_data" in str(e.value)
     assert "the previous edge is back and healthy" in str(e.value)
     assert ups == [CADDY_EDGE]                                      # only the previous edge was started
     assert (switch.stacks / "edge" / "compose.yml").read_text() == CADDY_EDGE
@@ -548,4 +548,25 @@ def test_the_rollback_puts_the_previous_certificates_back(switch, monkeypatch):
     assert "previous edge is back and healthy" in str(e.value)
     assert sorted(p.name for p in live.iterdir()) == ["shop.key", "shop.pem"]
     assert (live / "shop.pem").read_text() == "OLD CERT" and (live / "shop.key").read_text() == "OLD KEY"
+    assert not os.path.exists(ops.EDGE_BEFORE)
+
+
+@pytest.mark.parametrize("failure", [SystemExit("hostkit: docker ps failed:\nCannot connect to the Docker daemon"),
+                                     ValueError("Expecting value: line 1 column 1 (char 0)")])
+def test_any_failure_while_the_new_edge_comes_up_brings_the_previous_one_back(switch, monkeypatch, failure):
+    docker_stub(monkeypatch, switch.events)
+    ups = failing_compose(switch, monkeypatch, fail_up=0)
+    waits = []
+
+    def wait(stack, timeout):
+        waits.append(stack)
+        if len(waits) == 1:                                         # the new edge's health wait fails
+            raise failure
+        return True
+    monkeypatch.setattr(ops, "wait_healthy", wait)
+    with pytest.raises(SystemExit) as e:
+        install_switch(switch)
+    assert "stopped before the new edge was up:" in str(e.value) and "previous edge is back and healthy" in str(e.value)
+    assert ups == [PROXY_EDGE, CADDY_EDGE]
+    assert (switch.stacks / "edge" / "compose.yml").read_text() == CADDY_EDGE
     assert not os.path.exists(ops.EDGE_BEFORE)

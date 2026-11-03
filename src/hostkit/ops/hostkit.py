@@ -968,10 +968,13 @@ def recreate_edge(why):
     try:
         cmd_volumes(None)
         r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
-    except SystemExit as e:
-        edge_rollback(why, f"stopped before the new edge started: {e.code}")
-    problem = (f"compose up failed: {r.stderr.strip()}" if r.returncode != 0
-               else None if wait_healthy("edge", 240) else "the new edge is not healthy (see `hostkit status`)")
+        problem = (f"compose up failed: {r.stderr.strip()}" if r.returncode != 0
+                   else None if wait_healthy("edge", 240) else "the new edge is not healthy (see `hostkit status`)")
+    except BaseException as e:
+        # Anything at all (a failing docker call, bad output, Ctrl-C): the
+        # previous edge comes back, then the deploy stops with the error.
+        cause = e.code if isinstance(e, SystemExit) else repr(e)
+        edge_rollback(why, f"stopped before the new edge was up: {cause}")
     if problem is None:
         shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
         return
