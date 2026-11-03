@@ -331,3 +331,24 @@ def test_run_end_without_a_mark_learns_nothing(tmp_path, capsys):
     sec.cmd_run_end(conf, False)
     assert "no run in progress" in capsys.readouterr().out
     assert next_watch(conf) == [f"host: changed {ak}"]
+
+
+def test_a_change_the_run_put_back_is_still_reported(tmp_path, capsys):
+    conf, etc, ak = run_conf(tmp_path)                                         # case I
+    hardening = etc / "ssh.d" / "hardening.conf"
+    learnt = hardening.read_text()
+    hardening.write_text("PasswordAuthentication yes\n")                       # before the run
+    (etc / "cron.d" / "gone").write_text("x\n")                                 # added, then removed by the run
+    sec.cmd_run_start(conf, False)
+    atomic_write(hardening, learnt)                                             # the ssh role restores it
+    (etc / "cron.d" / "gone").unlink()
+    sec.cmd_run_end(conf, False)
+    out = capsys.readouterr().out
+    assert "2 watched file(s) differed when the run started and the run put them back" in out
+    events = next_watch(conf)
+    assert sorted(events) == sorted([f"host: changed {hardening} before a hostkit run, which put it back as learnt",
+                                     f"host: new file {etc / 'cron.d' / 'gone'} before a hostkit run, which put it back as learnt"])
+    st = sec.State(conf, "watch")                                               # a watch that saves: once only
+    sec.watched_file_events(conf, st, sec.Report(conf, "watch", True), sec.file_digests(conf["WATCH_FILES"].split()), False)
+    st.save()
+    assert next_watch(conf) == []

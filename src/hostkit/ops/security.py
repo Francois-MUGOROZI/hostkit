@@ -379,9 +379,11 @@ def watched_file_events(conf, state, report, digests, learn_only):
         report.add("login and start-up files: a hostkit run is in progress; compared when it ends")
         return []
     state.data["learned"]["files"] = digests
+    # What a run saw differ at its start and then put back (run-end).
+    pending = state.data.pop("pending", [])
     if before is None or learn_only:
-        return []
-    return [f"host: {change}" for change in changes(before, digests)]
+        return pending
+    return pending + [f"host: {change}" for change in changes(before, digests)]
 
 
 def cmd_watch(conf, show):
@@ -973,6 +975,14 @@ def accept_run_changes(baseline, at_start, at_end):
     return out, accepted
 
 
+def put_back_by_run(baseline, at_start, at_end):
+    """Files that differed from the baseline when the run started and are as
+    learnt again at its end: the run put them back, so no later comparison
+    would see that they had changed."""
+    return [p for p in sorted(set(baseline) | set(at_start))
+            if at_start.get(p) != baseline.get(p) and at_end.get(p) == baseline.get(p)]
+
+
 def cmd_run_start(conf, show):
     mark = {"start": int(time.time()), "files": file_digests(conf["WATCH_FILES"].split())}
     if show:
@@ -992,12 +1002,22 @@ def cmd_run_end(conf, show):
         report.add("hostkit run end: no run in progress (or its mark is too old); nothing learnt")
     elif "files" in state.data["learned"]:
         at_end = file_digests(conf["WATCH_FILES"].split())
-        state.data["learned"]["files"], accepted = accept_run_changes(
-            state.data["learned"]["files"], mark.get("files", {}), at_end)
+        baseline, at_start = state.data["learned"]["files"], mark.get("files", {})
+        put_back = put_back_by_run(baseline, at_start, at_end)
+        state.data["learned"]["files"], accepted = accept_run_changes(baseline, at_start, at_end)
+        for p in put_back:
+            state.data.setdefault("pending", []).append(
+                f"host: {'removed' if p not in at_start else 'changed' if p in baseline else 'new file'} {p} "
+                f"before a hostkit run, which put it back as learnt")
         report.add(f"hostkit run end: {len(accepted)} watched file(s) changed during the run, learnt"
                    + (" (a change made by anything else meanwhile is learnt too: check the list)" if accepted else ""))
         for p in accepted:
             report.add(f"  {p}")
+        if put_back:
+            report.add(f"{len(put_back)} watched file(s) differed when the run started and the run put them back; "
+                       f"the next watch reports them:")
+            for p in put_back:
+                report.add(f"  {p}")
         if not show:
             state.save()
     if not show:
