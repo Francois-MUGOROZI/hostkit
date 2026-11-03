@@ -126,12 +126,19 @@ rehearsal copies: they hold real data and real credentials, and must not
 send mail or reach real services.
 
 ```bash
-hostkit-egress on [iface]        # until the next reboot
-hostkit-egress off [iface]       # the same iface as for on
-hostkit-egress status
+hostkit-egress on [iface]        # until the next reboot (iface: default eth0)
+hostkit-egress off               # every lockdown rule, whatever its iface
+hostkit-egress status            # on | off | partial (n of 4 rules: run on again)
 hostkit-egress persist [iface]   # also at every boot, before Docker starts
 hostkit-egress unpersist         # no longer at boot
+hostkit-egress host-open         # the host may reach out (to run hostkit host); containers stay cut off
+hostkit-egress host-close        # the host cut off again (refused when no lockdown is in place)
 ```
+
+"On" means all four rules (two for the containers, two for the host). A run
+cut short can leave some of them: `status` then says `partial`, and `on`
+replaces them with the full set. The rules are found by their comment,
+`hostkit-egress-lockdown`, as a whole word.
 
 - `iface` defaults to `eth0`, DigitalOcean's. Elsewhere check it with
   `ip route show default`.

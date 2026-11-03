@@ -1,0 +1,6 @@
+# restic 0.18.1, real output of `restic cat config` (stderr), exit code:
+1
+Stat(<config/>) failed: stat /tmp/repo/config: permission denied
+Fatal: unable to open config file: stat /tmp/repo/config: permission denied
+Is there a repository at the following location?
+/tmp/repo

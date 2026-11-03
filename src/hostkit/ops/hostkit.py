@@ -398,8 +398,8 @@ def engine_sql(engine, svc, script):
 
 
 def minio(svc, script):
-    return in_engine(svc, 'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
-                          f">/dev/null && {script}; r=$?; mc alias remove kitroot >/dev/null 2>&1; exit $r")
+    return in_engine(svc, 'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
+                          f">/dev/null && {script}; r=$?; mc alias remove hostkitroot >/dev/null 2>&1; exit $r")
 
 
 def drop_data(app, ns, keep_credentials):
@@ -413,19 +413,19 @@ def drop_data(app, ns, keep_credentials):
             continue
         if engine == "minio":
             if keep_credentials:
-                r = minio(svc, f"mc rm --recursive --force kitroot/{n['bucket']} >/dev/null 2>&1; "
-                               f"mc stat kitroot/{n['bucket']} >/dev/null")
+                r = minio(svc, f"mc rm --recursive --force hostkitroot/{n['bucket']} >/dev/null 2>&1; "
+                               f"mc stat hostkitroot/{n['bucket']} >/dev/null")
             else:
                 # The app's access key, from its env file (the MinIO image has no
                 # text tools to look it up there); read before the file goes.
                 keys = [c[0] for spec in n.get("env", []) for c in
                         [creds_from(engine, spec, env_file(os.path.join(n["app_dir"], spec["file"])))] if c]
-                r = in_engine(svc, 'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
-                              f">/dev/null && mc rb --force kitroot/{n['bucket']} >/dev/null 2>&1; "
-                              'while IFS= read -r K; do [ -n "$K" ] && mc admin user remove kitroot "$K" >/dev/null; done; '
-                              f"mc admin policy remove kitroot {app}-rw >/dev/null 2>&1; "
-                              f"mc stat kitroot/{n['bucket']} >/dev/null 2>&1 && r=1 || r=0; "
-                              "mc alias remove kitroot >/dev/null 2>&1; exit $r",
+                r = in_engine(svc, 'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
+                              f">/dev/null && mc rb --force hostkitroot/{n['bucket']} >/dev/null 2>&1; "
+                              'while IFS= read -r K; do [ -n "$K" ] && mc admin user remove hostkitroot "$K" >/dev/null; done; '
+                              f"mc admin policy remove hostkitroot {app}-rw >/dev/null 2>&1; "
+                              f"mc stat hostkitroot/{n['bucket']} >/dev/null 2>&1 && r=1 || r=0; "
+                              "mc alias remove hostkitroot >/dev/null 2>&1; exit $r",
                               stdin="".join(k + "\n" for k in keys))
             what = "emptied" if keep_credentials else "deleted with its user"
         else:
@@ -888,21 +888,97 @@ def nginx_apply(staged, plan, staged_certs, reload=True):
     log("nginx reloaded")
 
 
+# The edge as it ran before a recreate (compose file, stack .env, nginx config,
+# certificates), kept outside what drift tracks until the new one is healthy.
+EDGE_BEFORE = os.path.join(os.path.dirname(IMAGES_STATE), "edge-before-recreate")
+
+
+def mirror(src, dst):
+    """dst's files replaced by src's (dst itself kept: it may be bind-mounted)."""
+    os.makedirs(dst, exist_ok=True)
+    keep = set()
+    for d, _, fs in os.walk(src):
+        rel = os.path.relpath(d, src)
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        for f in fs:
+            keep.add(os.path.normpath(os.path.join(rel, f)))
+            shutil.copy2(os.path.join(d, f), os.path.join(dst, rel, f))
+    for d, _, fs in os.walk(dst):
+        for f in fs:
+            if os.path.normpath(os.path.relpath(os.path.join(d, f), dst)) not in keep:
+                os.remove(os.path.join(d, f))
+
+
+def snapshot_edge():
+    """Keeps the running edge's definition before an install that recreates it."""
+    shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
+    os.makedirs(EDGE_BEFORE, mode=0o700)
+    for f in ("compose.yml", ".env"):
+        if os.path.exists(os.path.join(STACKS, "edge", f)):
+            shutil.copy2(os.path.join(STACKS, "edge", f), os.path.join(EDGE_BEFORE, f))
+    for name in ("nginx", "certs"):
+        live = os.path.join(ROOT, "config", "edge", name)
+        if os.path.isdir(live):
+            shutil.copytree(live, os.path.join(EDGE_BEFORE, name), symlinks=True)
+
+
+def restore_edge(start=True):
+    """Puts the snapshot back and starts the previous edge again (when it was
+    running: `start`)."""
+    for f in ("compose.yml", ".env"):
+        if os.path.exists(os.path.join(EDGE_BEFORE, f)):
+            shutil.copy2(os.path.join(EDGE_BEFORE, f), os.path.join(STACKS, "edge", f))
+    mirror(os.path.join(EDGE_BEFORE, "nginx"), os.path.join(ROOT, "config", "edge", "nginx"))
+    if os.path.isdir(os.path.join(EDGE_BEFORE, "certs")):
+        fill_certs(os.path.join(EDGE_BEFORE, "certs"))
+    if not start:
+        return True
+    r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
+    return r.returncode == 0 and wait_healthy("edge", 240)
+
+
+def edge_rollback(why, problem):
+    """The previous edge back from the snapshot after anything went wrong once
+    the new edge's files were installed; then the deploy stops."""
+    if not os.path.isdir(EDGE_BEFORE):
+        sys.exit(f"hostkit: edge ({why}): {problem}")
+    log(f"{why}: {problem}: putting the previous edge back")
+    back = restore_edge(start=bool(edge_containers()))
+    if back:
+        # The snapshot holds certificate keys: kept only while it is needed.
+        shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
+    sys.exit(f"hostkit: edge ({why}): {problem}\nhostkit: "
+             + ("the previous edge is back and healthy; nothing else was started"
+                if back else f"the previous edge did not come back healthy either: see `hostkit status`; "
+                             f"its definition is in {EDGE_BEFORE}"))
+
+
 def recreate_edge(why):
     """The running edge cannot take the new config (edge.tls changed, or it
     mounts the layout from before hostkit 0.3.0): it is recreated at once,
     before any other stack starts, so the old edge never runs with the new
-    config and a deploy that stops early leaves no edge that cannot restart."""
+    config and a deploy that stops early leaves no edge that cannot restart.
+    If the new edge does not come up healthy, the previous one is put back
+    (snapshot_edge, taken before the install) and the deploy stops."""
     if not edge_containers():
         log(f"{why}: the edge is not running; it starts with the deploy")
+        shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
         return
     log(f"{why}: recreating the edge now")
-    cmd_volumes(None)
-    r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
-    if r.returncode != 0:
-        sys.exit(f"hostkit: edge: compose up failed ({why}):\n{r.stderr.strip()}")
-    if not wait_healthy("edge", 240):
-        sys.exit(f"hostkit: the edge is not healthy after the recreate ({why}): see `hostkit status`")
+    try:
+        cmd_volumes(None)
+        r = compose("edge", "up", "-d", "--remove-orphans", "--pull", "missing", check=False, pull="missing")
+        problem = (f"compose up failed: {r.stderr.strip()}" if r.returncode != 0
+                   else None if wait_healthy("edge", 240) else "the new edge is not healthy (see `hostkit status`)")
+    except BaseException as e:
+        # Anything at all (a failing docker call, bad output, Ctrl-C): the
+        # previous edge comes back, then the deploy stops with the error.
+        cause = e.code if isinstance(e, SystemExit) else repr(e)
+        edge_rollback(why, f"stopped before the new edge was up: {cause}")
+    if problem is None:
+        shutil.rmtree(EDGE_BEFORE, ignore_errors=True)
+        return
+    edge_rollback(why, problem)
 
 
 def cmd_nginx(a):
@@ -1039,9 +1115,9 @@ ENGINE = {
         "login": lambda n: 'IFS= read -r PW; REDISCLI_AUTH="$PW" redis-cli --no-auth-warning PING | grep -q PONG',
     },
     "minio": {
-        "login": lambda n: ("IFS= read -r A; IFS= read -r B; mc alias set kitcheck http://localhost:9000 "
-                            f"\"$A\" \"$B\" >/dev/null && mc ls kitcheck/{n['bucket']} >/dev/null; "
-                            "r=$?; mc alias remove kitcheck >/dev/null 2>&1; exit $r"),
+        "login": lambda n: ("IFS= read -r A; IFS= read -r B; mc alias set hostkitcheck http://localhost:9000 "
+                            f"\"$A\" \"$B\" >/dev/null && mc ls hostkitcheck/{n['bucket']} >/dev/null; "
+                            "r=$?; mc alias remove hostkitcheck >/dev/null 2>&1; exit $r"),
     },
 }
 
@@ -1074,9 +1150,9 @@ def provision_one(app, engine, n, check):
                 return [f"{n['database']} / {n['user']} missing on {svc}"]
             problems += create(app, engine, n)
     elif engine == "minio":
-        r = in_engine(svc, 'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
-                           f'>/dev/null && mc stat kitroot/{n["bucket"]} >/dev/null 2>&1 && echo yes || echo no; '
-                           'mc alias remove kitroot >/dev/null 2>&1')
+        r = in_engine(svc, 'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" '
+                           f'>/dev/null && mc stat hostkitroot/{n["bucket"]} >/dev/null 2>&1 && echo yes || echo no; '
+                           'mc alias remove hostkitroot >/dev/null 2>&1')
         if r.stdout.strip() != "yes":
             if check:
                 return [f"bucket {n['bucket']} missing on {svc}"]
@@ -1123,13 +1199,13 @@ def create(app, engine, n):
         policy = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": ["s3:*"],
                              "Resource": [f"arn:aws:s3:::{n['bucket']}", f"arn:aws:s3:::{n['bucket']}/*"]}]})
         r = in_engine(n["service"], "IFS= read -r A; IFS= read -r B; IFS= read -r P; "
-                      'mc alias set kitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && '
-                      f"mc mb --ignore-existing kitroot/{n['bucket']} >/dev/null && "
+                      'mc alias set hostkitroot http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && '
+                      f"mc mb --ignore-existing hostkitroot/{n['bucket']} >/dev/null && "
                       f"printf %s \"$P\" > /tmp/hostkit-policy.json && "
-                      f"mc admin policy create kitroot {app}-rw /tmp/hostkit-policy.json >/dev/null && "
-                      'mc admin user add kitroot "$A" "$B" >/dev/null && '
-                      f"mc admin policy attach kitroot {app}-rw --user \"$A\" >/dev/null; "
-                      "r=$?; rm -f /tmp/hostkit-policy.json; mc alias remove kitroot >/dev/null 2>&1; exit $r",
+                      f"mc admin policy create hostkitroot {app}-rw /tmp/hostkit-policy.json >/dev/null && "
+                      'mc admin user add hostkitroot "$A" "$B" >/dev/null && '
+                      f"mc admin policy attach hostkitroot {app}-rw --user \"$A\" >/dev/null; "
+                      "r=$?; rm -f /tmp/hostkit-policy.json; mc alias remove hostkitroot >/dev/null 2>&1; exit $r",
                       stdin=f"{access}\n{secret_key}\n{policy}\n")
         if r.returncode != 0:
             return [f"creating bucket {n['bucket']} failed: {r.stderr.strip()[:200]}"]
@@ -1228,49 +1304,58 @@ def cmd_install(a):
     staged_certs = None
     if (nginx_changed or new_certs) and not a.dry_run:
         staged_certs = nginx_test(staged, certs, nginx_image(os.path.dirname(new_compose)))
-    changed = []
-    for d, _, fs in os.walk(src):
-        rel = os.path.relpath(d, src)
-        if rel == os.path.join("config", "edge", "nginx") or rel.startswith(os.path.join("config", "edge", "nginx") + os.sep):
-            continue
-        if rel == ".hostkit" or rel.startswith(".hostkit" + os.sep):
-            continue
-        for f in fs:
-            s_path = os.path.join(d, f)
-            r = os.path.normpath(os.path.join(rel, f))
-            dst = os.path.join("/", r) if r.startswith("etc" + os.sep) else os.path.join(ROOT, r)
-            if same(s_path, dst):
+    if recreate and not a.dry_run:
+        snapshot_edge()
+    try:
+        changed = []
+        for d, _, fs in os.walk(src):
+            rel = os.path.relpath(d, src)
+            if rel == os.path.join("config", "edge", "nginx") or rel.startswith(os.path.join("config", "edge", "nginx") + os.sep):
                 continue
-            changed.append(dst)
+            if rel == ".hostkit" or rel.startswith(".hostkit" + os.sep):
+                continue
+            for f in fs:
+                s_path = os.path.join(d, f)
+                r = os.path.normpath(os.path.join(rel, f))
+                dst = os.path.join("/", r) if r.startswith("etc" + os.sep) else os.path.join(ROOT, r)
+                if same(s_path, dst):
+                    continue
+                changed.append(dst)
+                if a.dry_run:
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                tmp = dst + ".hostkit-new"
+                shutil.copy2(s_path, tmp)
+                os.chmod(tmp, os.stat(s_path).st_mode & 0o777)
+                os.replace(tmp, dst)
+        for c in changed:
+            print(f"{'would change' if a.dry_run else 'changed'}: {c}")
+        # A stack rendered before hostkit 0.3.0 named its overlay kit.yml; the new
+        # .env names hostkit.yml, so the old file goes once both are in place.
+        for s in sorted(os.listdir(STACKS)) if os.path.isdir(STACKS) else []:
+            legacy = os.path.join(STACKS, s, "kit.yml")
+            if os.path.exists(legacy) and os.path.exists(os.path.join(STACKS, s, "hostkit.yml")):
+                print(f"{'would remove' if a.dry_run else 'removed'}: {legacy} (renamed hostkit.yml)")
+                if not a.dry_run:
+                    os.remove(legacy)
+        if nginx_changed or new_certs:
             if a.dry_run:
-                continue
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            tmp = dst + ".hostkit-new"
-            shutil.copy2(s_path, tmp)
-            os.chmod(tmp, os.stat(s_path).st_mode & 0o777)
-            os.replace(tmp, dst)
-    for c in changed:
-        print(f"{'would change' if a.dry_run else 'changed'}: {c}")
-    # A stack rendered before hostkit 0.3.0 named its overlay kit.yml; the new
-    # .env names hostkit.yml, so the old file goes once both are in place.
-    for s in sorted(os.listdir(STACKS)) if os.path.isdir(STACKS) else []:
-        legacy = os.path.join(STACKS, s, "kit.yml")
-        if os.path.exists(legacy) and os.path.exists(os.path.join(STACKS, s, "hostkit.yml")):
-            print(f"{'would remove' if a.dry_run else 'removed'}: {legacy} (renamed hostkit.yml)")
-            if not a.dry_run:
-                os.remove(legacy)
-    if nginx_changed or new_certs:
-        if a.dry_run:
-            for f in sorted(set(before) | set(after)):
-                if before.get(f) != after.get(f):
-                    print(f"would change: {live}/{f}")
-            for f in new_certs:
-                print(f"would change: {CERTS_LIVE}/{f}")
-        else:
-            nginx_apply(staged, certs, staged_certs, reload=not recreate)
-            print(f"changed: {live}/")
-            for f in new_certs:
-                print(f"changed: {CERTS_LIVE}/{f}")
+                for f in sorted(set(before) | set(after)):
+                    if before.get(f) != after.get(f):
+                        print(f"would change: {live}/{f}")
+                for f in new_certs:
+                    print(f"would change: {CERTS_LIVE}/{f}")
+            else:
+                nginx_apply(staged, certs, staged_certs, reload=not recreate)
+                print(f"changed: {live}/")
+                for f in new_certs:
+                    print(f"changed: {CERTS_LIVE}/{f}")
+    except BaseException as e:
+        # The new edge files may be in place: the previous edge comes back.
+        if recreate and not a.dry_run:
+            cause = e.code if isinstance(e, SystemExit) else repr(e)
+            edge_rollback(recreate, f"the install stopped: {cause}")
+        raise
     if recreate:
         if a.dry_run:
             print(f"would recreate the edge: {recreate}")
@@ -1452,7 +1537,7 @@ def cmd_drift(_):
     ignore_file = os.path.join(STACKS, "drift-ignore.txt")
     ignore = [p.strip() for p in open(ignore_file) if p.strip() and not p.startswith("#")] \
         if os.path.exists(ignore_file) else []
-    out = [line for line in out if not any(fnmatch.fnmatch(line.split(":")[0], g) for g in ignore)]
+    out = drift_not_ignored(out, ignore)
     commit = open(os.path.join(STACKS, "MANIFEST.commit")).read().strip() if os.path.exists(
         os.path.join(STACKS, "MANIFEST.commit")) else "unknown"
     print(f"deployed from {commit}")
@@ -1462,6 +1547,13 @@ def cmd_drift(_):
         print(f"{len(out)} difference(s)")
         sys.exit(1)
     print("no drift")
+
+
+def drift_not_ignored(lines, patterns):
+    """The drift lines no `drift.ignore` pattern covers. A pattern is matched
+    against what comes before a line's first ':' — a path, or `container
+    <name>` for a container that no stack started (e.g. a tunnel)."""
+    return [line for line in lines if not any(fnmatch.fnmatch(line.split(":")[0], g) for g in patterns)]
 
 
 def main():

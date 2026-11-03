@@ -2,8 +2,10 @@
 
   uv run pytest
 """
+import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -75,6 +77,7 @@ echo "check1=$(bash $S check /srv/p)"
 bash $S forward /srv/p > /out1
 echo "check2=$(bash $S check /srv/p)"
 bash $S forward /srv/p > /out2
+echo "reset-failed=$(grep -c 'systemctl reset-failed kit-\*' /calls)"
 find /etc /var/lib /var/log /usr/local/sbin /srv/p -name '*kit*' -not -path '/var/lib/dpkg/*' 2>/dev/null | sort
 echo "last=$(cat /var/lib/hostkit-backup/last-success) marker=$(cat /etc/hostkit.conf)"
 cat /out2
@@ -109,6 +112,7 @@ def test_rename_script_moves_everything_once_and_back(tmp_path):
                              "/srv/p/stacks/app/.hostkit-wiped", "/var/lib/hostkit-backup", "/var/log/hostkit"], after
     assert "last=2026-10-31 marker=ROOT_DIR=/srv/p" in out
     assert "rename: nothing to rename (kit -> hostkit)" in out          # the second run
+    assert "reset-failed=1" in out                                      # old units' failed records cleared
     assert "back-last=2026-10-31" in out
     assert "rename: HOSTKIT-EGRESS removed (KIT-EGRESS in place)" in out
     assert "chains: chain-KIT-EGRESS" in out
@@ -282,3 +286,162 @@ def test_lifted_lockdowns_partial_rules_and_old_wiped_markers(tmp_path):
     assert "r32 after-on=4 status=on" in out and "r32 after-off=0" in out
     assert "r32 persist=failed" in out and "will be applied" not in out
     assert "r30 check=old" in out and "r30 markers=.hostkit-wiped" in out
+
+
+RESTIC_OUTPUTS = Path(__file__).parent / "fixtures" / "restic-cat-config"
+# Real `restic cat config` output (0.16.4, Ubuntu 24.04's; 0.18.1): only these
+# say the repository is not there.
+RESTIC_MISSING = {"local-missing", "local-empty-dir", "s3-missing-prefix"}
+
+
+@pytest.mark.parametrize("fixture", sorted(p.name for p in RESTIC_OUTPUTS.glob("*.txt")) + ["exists"])
+def test_the_backup_repository_is_created_only_when_restic_says_it_does_not_exist(tmp_path, fixture):
+    task = next(t for t in tasks("backup") if t.get("name") == "Initialise the repository if it does not exist yet")
+    env = tmp_path / "backup.env"
+    env.write_text("RESTIC_REPOSITORY=s3:x\n")
+    script = task["ansible.builtin.shell"].replace("{{ backup_env_file | quote }}", str(env))
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    if fixture == "exists":
+        cat = "exit 0"
+    else:
+        lines = (RESTIC_OUTPUTS / fixture).read_text().splitlines()
+        (tmp_path / "stderr").write_text("\n".join(lines[2:]) + "\n")
+        cat = f"cat {tmp_path / 'stderr'} >&2; exit {int(lines[1])}"
+    (stub / "restic").write_text(f'#!/bin/sh\ncase "$1" in\n  init) echo "created restic repository x"; exit 0 ;;\n'
+                                 f'  cat) {cat} ;;\nesac\n')
+    (stub / "restic").chmod(0o755)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env={"PATH": f"{stub}:/usr/bin:/bin"})
+    case = fixture.split("-", 1)[-1].removesuffix(".txt")
+    if fixture == "exists":
+        assert r.returncode == 0 and r.stdout.strip() == "repository exists"
+    elif case in RESTIC_MISSING:
+        assert r.returncode == 0 and "created restic repository" in r.stdout, fixture
+    else:
+        assert r.returncode == 1 and "created" not in r.stdout, fixture
+        assert "could not be read, so it was not created" in r.stderr, fixture
+
+
+def test_the_lockdown_counts_only_its_own_rules_by_their_whole_comment(tmp_path):
+    rules = [
+        '-A DOCKER-USER -o eth0 -m comment --comment hostkit-egress-lockdown -j DROP',
+        '-A OUTPUT -o eth0 -m comment --comment "hostkit-egress-lockdown" -j DROP',
+        '-A OUTPUT -o eth0 -m comment --comment hostkit-egress-lockdown-old -j DROP',     # another name
+        '-A OUTPUT -o eth0 -m comment --comment "hostkit-egress-lockdown -j DROP',        # unbalanced quote
+        '-A OUTPUT -o eth0 -m comment --comment kit-egress-lockdown -j DROP',             # 0.2.0's tag
+    ]
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (tmp_path / "rules").write_text("\n".join(rules) + "\n")
+    (stub / "iptables").write_text(f'#!/bin/sh\n[ "$1" = -S ] && cat {tmp_path / "rules"}\nexit 0\n')
+    (stub / "iptables").chmod(0o755)
+    r = subprocess.run(["bash", str(HOME / "ops" / "egress-lockdown.sh"), "status"], capture_output=True, text=True,
+                       env={"PATH": f"{stub}:/usr/bin:/bin"})
+    assert r.returncode == 0 and r.stdout.strip() == "partial (2 of 4 rules: run on again)"
+
+
+
+HOST_OPEN = r"""
+set -e
+mkdir -p /stub /enabled /usr/local/sbin /etc/systemd/system /var/lib/kit
+cat > /stub/systemctl <<'S'
+#!/bin/bash
+# Units are files; "enabled" is a file in /enabled.
+echo "systemctl $*" >> /calls
+case "$1" in
+  list-unit-files) for f in /etc/systemd/system/${!#}; do [ -f "$f" ] && echo "$(basename "$f") enabled"; done ;;
+  is-enabled) [ -e "/enabled/${!#}" ]; exit $? ;;
+  enable) for a in "$@"; do case "$a" in *.service) touch "/enabled/$a" ;; esac; done ;;
+  disable) for a in "$@"; do case "$a" in *.service) rm -f "/enabled/$a" ;; esac; done ;;
+esac
+exit 0
+S
+cat > /stub/iptables <<'S'
+#!/bin/bash
+# Rules are lines of /rules as `iptables -S` prints them.
+echo "iptables $*" >> /calls
+touch /rules
+case "$1" in
+  -S) cat /rules ;;
+  -n) [ -e "/chain-$3" ]; exit $? ;;
+  -N) touch "/chain-$2" ;;
+  -X) rm -f "/chain-$2" ;;
+  -I|-A) shift; echo "-A $*" >> /rules ;;
+  -C) shift; grep -qxF -- "-A $*" /rules; exit $? ;;
+  -D) shift; grep -qxF -- "-A $*" /rules || exit 1; grep -vxF -- "-A $*" /rules > /rules.n || true; mv /rules.n /rules ;;
+esac
+exit 0
+S
+printf '#!/bin/sh\necho "default via 10.0.0.1 dev ens3"\n' > /stub/ip
+chmod +x /stub/*; export PATH=/stub:$PATH
+
+cp /ops/egress-lockdown.sh /usr/local/sbin/hostkit-egress; chmod 700 /usr/local/sbin/hostkit-egress
+echo "refused=$(hostkit-egress host-open >/dev/null 2>&1 && echo no || echo yes)"   # not locked down yet
+echo "close-refused=$(hostkit-egress host-close >/dev/null 2>&1 && echo no || echo yes) rules=$(grep -c . /rules || true)"
+hostkit-egress on ens3 >/dev/null
+hostkit-egress host-open >/dev/null
+echo "open: status=$(hostkit-egress status | cut -c1-15) containers=$(grep -c '^-A DOCKER-USER .*hostkit-egress-lockdown' /rules) host=$(grep -c '^-A OUTPUT .*hostkit-egress-lockdown' /rules)"
+echo "drop=$(grep -c '^-A DOCKER-USER -o ens3 -m comment --comment hostkit-egress-lockdown -j DROP' /rules)"
+hostkit-egress host-close >/dev/null
+echo "closed: status=$(hostkit-egress status) host=$(grep -c '^-A OUTPUT -o ens3 .*hostkit-egress-lockdown' /rules)"
+hostkit-egress host-open >/dev/null; : > /calls
+hostkit-egress on ens3 >/dev/null
+echo "on-after-open: status=$(hostkit-egress status) container-deletes=$(grep -c -- '-D DOCKER-USER' /calls || true) rules=$(grep -c hostkit-egress-lockdown /rules)"
+"""
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs Docker")
+def test_host_open_lets_the_host_out_and_keeps_the_containers_cut_off(tmp_path):
+    script = tmp_path / "host-open.sh"
+    script.write_text(HOST_OPEN)
+    r = subprocess.run(["docker", "run", "--rm", "-v", f"{HOME / 'ops'}:/ops:ro", "-v", f"{script}:/h.sh:ro",
+                        "ubuntu:24.04", "bash", "/h.sh"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    out = r.stdout
+    assert "refused=yes" in out
+    assert "open: status=containers only containers=2 host=0" in out and "drop=1" in out
+    assert "closed: status=on host=2" in out                                  # back on ens3
+    assert "close-refused=yes rules=0" in out                                 # nothing to close: says so
+    assert "on-after-open: status=on container-deletes=0 rules=4" in out      # containers' rules never lapse
+
+
+def test_host_and_deploy_bracket_their_run_for_the_security_watch(tmp_path):
+    """The start (rename.yml, first) and end (last play) of host and deploy
+    call run-start/run-end only when the server's command knows them: 0.3.0's
+    is skipped (R41), whatever the run's tags."""
+    rename = yaml.safe_load((HOME / "ansible" / "rename.yml").read_text())[0]
+    assert rename["tags"] == ["always"]
+    start = rename["tasks"][0]["ansible.builtin.shell"]
+    ends = []
+    for pb in ("host.yml", "deploy.yml"):
+        last = yaml.safe_load((HOME / "ansible" / pb).read_text())[-1]
+        assert last["tags"] == ["always"], pb
+        ends.append(last["tasks"][0]["ansible.builtin.shell"])
+        assert last["tasks"][1]["ansible.builtin.debug"]["msg"] == "{{ hostkit_run_end.stdout_lines }}", pb
+    assert ends[0] == ends[1]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cmd = bin_dir / "hostkit-security"
+    calls = tmp_path / "calls"
+
+    def run(script):
+        script = script.replace("/usr/local/sbin/hostkit-security", str(cmd))
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+
+    for version, choices, expected in (
+            ("0.3.0", '["watch", "files", "images", "digest", "apps", "certs"]', ""),
+            ("0.3.1", '["watch", "files", "images", "digest", "apps", "certs", "run-start", "run-end"]',
+             "run-start\nrun-end\n")):
+        calls.write_text("")
+        cmd.write_text(f"#!/bin/sh\n# choices={choices}\necho \"$1\" >> {calls}\n"
+                       f"[ \"$1\" = run-end ] && echo 'hostkit run end: 1 watched file(s) changed during the run, learnt'\n"
+                       "exit 0\n")
+        cmd.chmod(0o755)
+        r1, r2 = run(start), run(ends[0])
+        assert (r1.returncode, r2.returncode) == (0, 0), (version, r1.stderr, r2.stderr)
+        assert calls.read_text() == expected, version
+        assert ("predates run-end" in r2.stdout) == (version == "0.3.0"), version
+    cmd.unlink()                                                    # no command at all (before the first host run)
+    assert run(start).returncode == 0 and run(ends[0]).returncode == 0

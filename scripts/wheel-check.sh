@@ -30,6 +30,9 @@ mkdir -p "$WORK/home" "$WORK/run"
 export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
 export HOME="$WORK/home" UV_TOOL_DIR="$WORK/tools" UV_TOOL_BIN_DIR="$WORK/bin"
 export UV_CACHE_DIR="$WORK/cache" UV_PYTHON_INSTALL_DIR="$WORK/python"
+# The cache starts empty, so every package downloads again: uv's default 30 s
+# per request is too short on a slow PyPI day.
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-300}"
 unset VIRTUAL_ENV PYTHONPATH ANSIBLE_CONFIG ANSIBLE_COLLECTIONS_PATH ANSIBLE_COLLECTIONS_PATHS
 "$UV" tool install --quiet --python ">=3.12,<3.15" "$wheel"
 export PATH="$WORK/bin:/usr/bin:/bin:$DOCKER_DIR"

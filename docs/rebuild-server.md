@@ -65,7 +65,9 @@ the secrets file, or `--secrets-from` another server), then:
    database with its logins, the volumes;
 4. sets up alerts and the security checks (`host.yml --tags
    monitoring,security`), then cuts the internet if `--isolate`;
-5. starts the stacks (`hostkit-restore start`);
+5. starts the stacks (`hostkit-restore start`), then removes its work copy
+   of the backup (`/var/lib/hostkit-restore`, env files included); a run that
+   fails keeps it for another `start`;
 6. deploys the server folder's exact state (`hostkit deploy`);
 7. requests every site at the new address, without using DNS
    (`hostkit check-server`);
@@ -85,6 +87,26 @@ Reports go to `<server-folder>/.rebuild/` (git should ignore it).
 
 Backups stay off until then, so the new server cannot upload itself as the
 "latest" snapshot before you have checked it.
+
+### Restores and a provider's daily caps
+
+A restore downloads the whole snapshot. On a storage account with daily caps
+(Backblaze B2's free daily download and Class B transaction allowances, for
+example), one full restore, or a couple of rehearsals, can use up the day's
+allowance. From then until the provider resets it (00:00 UTC for B2), every
+call to the repository is refused: the nightly backup, the hourly log copy,
+`fetch-logs`, and the host setup's repository check all fail with an
+"Access Denied" or "cap exceeded" error from restic. The host setup then stops
+with that message rather than creating a repository (since 0.3.1). The fix is
+to raise the cap in the provider's console (or wait for the reset); plan
+rehearsals of large servers with that in mind.
+
+The host setup creates the repository itself only when restic says there is
+none. restic 0.17 and later say so for every backend. restic 0.16 (Ubuntu
+24.04's) is understood on a local folder and on S3 only: on `rest:`, `b2:` or
+`sftp:` a new repository stops the host setup with restic's message instead.
+Create it by hand on the server once (`set -a; . <root>/infra/backup.env;
+set +a; restic init`), then run the host setup again.
 
 ## A new server (no backup)
 
@@ -150,3 +172,19 @@ services:
   droplets tagged `hostkit-ephemeral`, so create a copy with
   `hostkit rebuild <server-folder> --create digitalocean --tag hostkit-ephemeral`; then
   `hostkit test-server sweep` also finds a forgotten one.
+
+### Host setup on an isolated copy
+
+The lockdown also cuts off the host itself, so `hostkit host` fails on an
+isolated copy (packages, downloads). Open the host for the run and close it
+again; the containers stay cut off throughout:
+
+```bash
+ssh root@<copy> hostkit-egress host-open    # status: "containers only"
+hostkit host <server-folder>
+ssh root@<copy> hostkit-egress host-close   # status: "on"
+```
+
+A reboot always comes back fully locked down (the boot unit applies all four
+rules). `hostkit deploy` needs the same opening only when it must pull an
+image the copy does not have yet (Docker pulls through the host).

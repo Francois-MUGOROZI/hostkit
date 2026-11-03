@@ -10,6 +10,19 @@
   gather_facts: false
   tags: [always]
   tasks:
+    # The security watch records its files now and leaves its comparison for
+    # later; the end of the run (hostkit-security run-end) learns what changed
+    # during the run, so hostkit's own files raise no alert. A server whose
+    # command predates run-start (0.3.0, until a host run installs the new one)
+    # is skipped: its watch reports the run's changes once, as before.
+    - name: Record the watched files at the start of this hostkit run
+      ansible.builtin.shell: |
+        if grep -q '"run-start"' /usr/local/sbin/hostkit-security 2>/dev/null; then
+          hostkit-security run-start
+        fi
+      changed_when: false
+      when: not ansible_check_mode
+
     - name: Names from before hostkit 0.3.0 on this server?
       ansible.builtin.script: "{{ playbook_dir }}/../ops/rename-names.sh check {{ root_dir | default('/root') }}"
       register: hostkit_rename_check

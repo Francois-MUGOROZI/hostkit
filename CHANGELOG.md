@@ -4,6 +4,51 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.3.1 — 2026-11-02
+
+A patch release: nothing a server folder must contain changes, and a server
+folder renders the same files as with 0.3.0.
+
+### Fixed
+- The backup role creates the restic repository only when restic says there
+  is none: exit code 10 (restic 0.17+), or on 0.16 a config file that is not
+  there (local folder, or S3's "key does not exist"). Any other error (access
+  refused, a wrong key, a missing bucket, a provider's daily cap, the network)
+  stops the host setup with restic's message, instead of trying to create a
+  repository that may well exist.
+- MongoDB restores no longer fail their first attempt on a fresh server: the
+  data goes first, users and roles last (replacing the root user ended the
+  restore's own session). A failed restore reports mongorestore's own error.
+- A rebuild's restore removes its work copy of the backup
+  (`/var/lib/hostkit-restore`, env files included) once it has finished.
+- An edge recreation that fails (anything going wrong once the new edge's
+  files are installed: the install itself, its volumes, the new containers
+  not starting or not getting healthy) puts the previous edge back, its
+  certificates included, and stops the deploy. The copy of
+  the previous edge (certificate keys included) is removed once it is back.
+- The 0.3.0 rename clears the failed records of the old unit names.
+- The security watch no longer reports the files a `hostkit host` or
+  `hostkit deploy` run writes itself: the run records the watched files when
+  it starts and learns, at its end, those that changed during the run; it
+  prints that list. A change someone else makes during the run is learnt and
+  listed with the run's own; a file that already differed when the run
+  started (changed, added or removed before it) is still reported, also
+  when the run puts it back as it was learnt, provided that run reaches its
+  end (not when it fails afterwards or a second run overlaps it). A run
+  that stops early delays the watch's file comparison by up to an hour.
+
+### Added
+- `hostkit-egress host-open` / `host-close`: run `hostkit host` on an
+  isolated copy, the containers kept cut off. `status` names a partial
+  lockdown and the "containers only" state.
+
+### Docs
+- A provider's daily caps during a restore (rebuild-server, operations).
+- How long an edge recreation takes and how to see where the time goes.
+- A tunnel container reported by drift, and `drift.ignore` for a container.
+- The example's ACME contact must be a real address.
+- The old `~/.cache/kit*` folders can be deleted after the 0.3.0 upgrade.
+
 ## 0.3.0 — 2026-11-01
 
 One name everywhere: what hostkit puts on a server is called `hostkit` too.

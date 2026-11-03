@@ -6,6 +6,7 @@ written to.
   uv run pytest
 """
 import os
+import re
 import shutil
 import signal
 import stat
@@ -479,8 +480,9 @@ def test_example_in_each_tls_mode_renders_validates_and_answers(tmp_path, mode):
     folder = tmp_path / "hello"
     shutil.copytree(EXAMPLE, folder)
     settings = folder / "host_vars" / "my-server.yml"
-    settings.write_text(settings.read_text().replace("  edge:\n    acme_email: ops@example.com\n",
-                                                     "  edge:\n    acme_email: ops@example.com\n" + MODES[mode]))
+    text = settings.read_text()
+    assert "    acme_email: ops@example.com\n" in text
+    settings.write_text(text.replace("    acme_email: ops@example.com\n", "    acme_email: ops@example.com\n" + MODES[mode]))
     (folder / "edge-responses.txt").write_text("")
     env = cli.child_env(__version__)
 
@@ -725,3 +727,107 @@ def test_backup_retag_shows_restics_error(tmp_path):
                        env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "restic snapshots failed: Fatal: wrong password" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def start_env(tmp_path, fail_networks=False):
+    """restore-server.sh start with hostkit/docker stubbed, after a fetch."""
+    root, work, stub = tmp_path / "root", tmp_path / "work", tmp_path / "stub"
+    (root / "stacks").mkdir(parents=True)
+    (root / "stacks" / "ORDER").write_text("services app edge\n")
+    (work / "var" / "lib" / "hostkit-backup" / "staging").mkdir(parents=True)
+    (work / "srv" / "app.env").parent.mkdir(parents=True)
+    (work / "srv" / "app.env").write_text("SECRET=x\n")
+    stub.mkdir()
+    (stub / "hostkit").write_text(f'#!/bin/sh\n[ "$1" = networks ] && {"exit 1" if fail_networks else ":"}\nexit 0\n')
+    (stub / "docker").write_text("#!/bin/sh\nexit 0\n")
+    for p in stub.iterdir():
+        p.chmod(0o755)
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", HOSTKIT_ROOT_DIR=str(root),
+               HOSTKIT_RESTORE_WORK=str(work))
+    return work, env
+
+
+def test_a_finished_restore_removes_its_work_copy(tmp_path):
+    work, env = start_env(tmp_path)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "start"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not work.exists() and "work copy" in r.stdout and "removed" in r.stdout
+
+
+def test_a_failed_restore_keeps_its_work_copy_for_another_start(tmp_path):
+    work, env = start_env(tmp_path, fail_networks=True)
+    r = subprocess.run(["bash", str(HOME / "ops" / "restore-server.sh"), "start"], env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and (work / "srv" / "app.env").exists()
+
+
+def mongo_harness(tmp_path, docker_body):
+    """The restore's Mongo functions (from restore-server.sh) with docker stubbed."""
+    stub = tmp_path / "stub"
+    stub.mkdir(exist_ok=True)
+    (stub / "docker").write_text("#!/bin/sh\necho \"$*\" >> \"$CALLS\"\ncat >/dev/null\n" + docker_body)
+    (stub / "docker").chmod(0o755)
+    (tmp_path / "stg" / "mongo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "stg" / "mongo" / "all.archive").write_text("archive")
+    text = (HOME / "ops" / "restore-server.sh").read_text()
+    funcs = "\n".join(re.findall(r"(?ms)^(?:log\(\).*?$|(?:retry|mongo_pass|mongo_restore_once)\(\) \{.*?^\})", text))
+    script = (f"set -Eeuo pipefail\nSTAGING={tmp_path}/stg WORK={tmp_path} RETRY_SLEEP=0\n{funcs}\n"
+              "retry mongo_restore_once c1\n")
+    env = dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}", CALLS=str(tmp_path / "calls"))
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+
+
+def test_mongo_restores_data_first_then_users_and_roles_in_one_attempt(tmp_path):
+    r = mongo_harness(tmp_path, 'echo "5 document(s) restored successfully. 0 document(s) failed to restore." >&2\n')
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "attempt" not in r.stdout and "mongo: 5 document(s) restored successfully" in r.stdout
+    calls = (tmp_path / "calls").read_text().split("exec -i c1 ")[1:]
+    assert len(calls) == 2
+    assert "--nsExclude admin.system.users --nsExclude admin.system.roles" in calls[0]
+    assert "--nsInclude admin.system.users --nsInclude admin.system.roles --nsInclude admin.system.version" in calls[1]
+
+
+def test_a_real_mongo_failure_still_fails_with_its_own_error(tmp_path):
+    r = mongo_harness(tmp_path, 'printf "x\\tFailed: shop.items: error creating indexes: boom\\n" >&2\n'
+                                'printf "x\\t5 document(s) restored successfully. 0 document(s) failed to restore.\\n" >&2\n'
+                                'exit 1\n')
+    assert r.returncode != 0
+    assert "mongo (data): Failed: shop.items: error creating indexes: boom" in r.stdout
+    assert "document(s) restored" not in r.stdout                       # the summary is not the error
+    assert r.stdout.count("attempt") == 4                               # retried, then failed
+
+
+def test_the_wheel_check_allows_a_slow_package_index():
+    text = (HOME.parents[1] / "scripts" / "wheel-check.sh").read_text()
+    assert 'export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-300}"' in text
+    assert text.index("UV_HTTP_TIMEOUT") < text.index("\"$UV\" tool install")
+
+
+def test_the_example_says_its_acme_contact_must_be_replaced():
+    settings = (EXAMPLE / "host_vars" / "my-server.yml").read_text()
+    assert "Let's Encrypt refuses example.com" in settings
+    assert "acme_email must be a real address" in (HOME.parents[1] / "README.md").read_text()
+
+
+def test_the_upgrade_note_says_the_old_caches_can_go():
+    note = (HOME.parents[1] / "docs" / "upgrade-0.3.md").read_text()
+    assert "~/.cache/kit-fetch-logs" in note and "delete them" in note
+
+
+def test_a_docker_error_during_a_mongo_restore_is_reported_whatever_its_case(tmp_path):
+    r = mongo_harness(tmp_path, 'echo "Error response from daemon: No such container: c1" >&2\nexit 1\n')
+    assert r.returncode != 0
+    assert "mongo (data): Error response from daemon: No such container: c1" in r.stdout
+
+
+def test_the_docs_say_what_the_watch_learns_and_where_restic_016_needs_a_hand():
+    ops_doc = (HOME.parents[1] / "docs" / "operations.md").read_text()
+    section = ops_doc[ops_doc.index("#### hostkit's own runs and the watch"):]
+    assert "newly added to\n`security_watch_files` is learnt by the next `hostkit host` run" in section
+    assert "That last case holds only when\nthe run reaches its end" in section
+    assert "provided that run reaches its\n  end" in (HOME.parents[1] / "CHANGELOG.md").read_text()
+    table = ops_doc[:ops_doc.index("#### hostkit's own runs and the watch")]
+    assert table.rstrip().splitlines()[-1].startswith("|")                     # the section follows the table
+    rows = table[table.index("| `security: …` from `watch`"):].rstrip().split("\n")
+    assert all(r.startswith("|") for r in rows)                                 # no gap splits the table
+    rebuild = (HOME.parents[1] / "docs" / "rebuild-server.md").read_text()
+    assert "`rest:`, `b2:` or\n`sftp:` a new repository stops the host setup" in rebuild and "restic init" in rebuild

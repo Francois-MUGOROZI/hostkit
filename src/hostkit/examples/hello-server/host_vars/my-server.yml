@@ -4,7 +4,7 @@
 
 # The hostkit version this server is operated with: deploy, host, bootstrap
 # and rebuild stop when another version runs them.
-hostkit_version: "0.3.0"
+hostkit_version: "0.3.1"
 ansible_python_interpreter: /usr/bin/python3
 root_dir: /srv/platform
 base_timezone: Etc/UTC
@@ -26,6 +26,8 @@ docker_registries: []
 # The platform on this server (hostkit's defaults.yml, changed key by key).
 hostkit:
   edge:
+    # A real address you read: Let's Encrypt refuses example.com (and other
+    # reserved domains) as a contact, and Caddy then gets no certificate.
     acme_email: ops@example.com
   services:
     enabled: [postgres, redis]

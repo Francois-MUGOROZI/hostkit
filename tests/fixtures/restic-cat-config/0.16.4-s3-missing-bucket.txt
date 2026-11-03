@@ -1,0 +1,5 @@
+# restic 0.16.4, real output of `restic cat config` (stderr), exit code:
+1
+Fatal: unable to open config file: Stat: The specified bucket does not exist
+Is there a repository at the following location?
+s3:http://r42s3:9000/nobucket

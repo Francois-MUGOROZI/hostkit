@@ -24,6 +24,7 @@ set -Eeuo pipefail
 ROOT_DIR="${HOSTKIT_ROOT_DIR:-/root}"
 ENV_FILE="$ROOT_DIR/infra/backup.env"
 WORK="${HOSTKIT_RESTORE_WORK:-/var/lib/hostkit-restore}"   # overridable for tests
+RETRY_SLEEP="${HOSTKIT_RESTORE_RETRY_SLEEP:-10}"
 STACKS="$ROOT_DIR/stacks"
 # Where the restored snapshot keeps its dumps: hostkit-backup since 0.3.0,
 # kit-backup in snapshots made before (they stay restorable).
@@ -51,7 +52,7 @@ retry() {
   local n=1
   until "$@"; do
     [ "$n" -ge 5 ] && return 1
-    log "attempt $n failed, retrying in 10s: $1"; n=$((n + 1)); sleep 10
+    log "attempt $n failed, retrying in ${RETRY_SLEEP}s: $1"; n=$((n + 1)); sleep "$RETRY_SLEEP"
   done
 }
 
@@ -146,14 +147,31 @@ load_mssql() {
   docker exec -i "$c" sh -c "$sqlcmd" < "$STAGING/mssql/logins.sql" >/dev/null
 }
 
-mongo_restore_once() {
-  docker exec -i "$1" sh -c '
+# Two passes. A full restore with --drop also replaces admin's users,
+# including the root user the restore is logged in as: on a fresh server that
+# user has another id than the one in the backup, so replacing it ends the
+# restore's own session and the index builds after it are refused ("command
+# createIndexes requires authentication"). Data, indexes and the rest first;
+# users and roles (with the auth schema document) last, when nothing else
+# needs the session.
+mongo_pass() {
+  local c="$1" name="$2"; shift 2
+  docker exec -i "$c" sh -c '
     umask 077; f=/tmp/.hostkit-mongorestore.yaml; trap "rm -f $f" EXIT
     printf "password: '\''%s'\''\n" "$(printf %s "$MONGODB_INITDB_ROOT_PASSWORD" | sed "s/'\''/'\'''\''/g")" > "$f"
     mongorestore --config "$f" --username "$MONGODB_INITDB_ROOT_USERNAME" \
-      --authenticationDatabase admin --archive --drop' < "$STAGING/mongo/all.archive" > "$WORK/mongorestore.log" 2>&1 \
-  || { log "mongo: $(grep -iE 'error|fail' "$WORK/mongorestore.log" | tail -1)"; return 1; }
-  log "mongo: $(tail -1 "$WORK/mongorestore.log" | cut -f2)"
+      --authenticationDatabase admin --archive --drop "$@"' _ "$@" \
+    < "$STAGING/mongo/all.archive" > "$WORK/mongorestore-$name.log" 2>&1 && return 0
+  # mongorestore's own error ("Failed: …"), not its closing summary line.
+  log "mongo ($name): $(grep -iE 'Failed:|error' "$WORK/mongorestore-$name.log" | grep -v 'document(s) restored' | tail -1 | cut -f2)"
+  return 1
+}
+
+mongo_restore_once() {
+  mongo_pass "$1" data --nsExclude 'admin.system.users' --nsExclude 'admin.system.roles' || return 1
+  mongo_pass "$1" users --nsInclude 'admin.system.users' --nsInclude 'admin.system.roles' \
+    --nsInclude 'admin.system.version' || return 1
+  log "mongo: $(grep 'document(s) restored' "$WORK/mongorestore-data.log" | tail -1 | cut -f2)"
 }
 
 load_mongo() {
@@ -230,7 +248,11 @@ start() {
   done < <(stacks)
   log "edge"
   hostkit up edge --pull never || true
-  log "start complete"
+  # The work copy holds the whole backup (env files and dumps included): it
+  # goes once the restore is done. A failed run stops above and keeps it for
+  # another `start`.
+  rm -rf "$WORK"
+  log "start complete (work copy $WORK removed)"
   hostkit status
 }
 
