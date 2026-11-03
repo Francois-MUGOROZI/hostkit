@@ -69,6 +69,37 @@ backup: [docs/rebuild-server.md](docs/rebuild-server.md).
 Add `.hostkit/` and `.rebuild/` to the repository's `.gitignore`: hostkit keeps
 Terraform state and rebuild reports there, beside the server folder.
 
+## The server folder
+
+A server folder describes one server. Its shape is fixed; its name and its
+place in your repository are yours (`deploy/`, `infra/`, `infra/prod/`):
+
+```
+deploy/                      any name, at any depth
+  hosts.yml                  the server's address and SSH user
+  host_vars/<server>.yml     its settings (`hostkit:`) and `hostkit_version`
+  apps/<app>/app.yml         one folder per app: domains, routes, needs, limits
+  apps/<app>/compose.yml     the app's plain Compose file
+  apps/<app>/.env*.example   the names of its env files (the values stay on the server)
+  rendered/                  written by `hostkit render`; commit it
+  edge-responses.txt         the edge's recorded answers (`hostkit validate … edge --update`)
+```
+
+- **One app:** `deploy/apps/myapp/`; nothing else to add.
+- **Several servers** (say staging and production): one folder each, e.g.
+  `deploy/staging/` and `deploy/prod/`, each with its own `hostkit_version`.
+  The same app on both: keep its `app.yml` and `compose.yml` in the app's
+  repository and pin a commit from each server ([`source:`](docs/app-contract.md#apps-in-their-own-repository)),
+  so staging can run a newer commit than production; or symlink the folder.
+- **A throwaway copy** of a server, for rehearsing a risky change: a second
+  folder whose `host_vars`, `apps` and `rendered` are symlinks to the
+  server's, with its own `hosts.yml` (the same server name, another address,
+  `backup_timer_enabled: false`) and `hostkit rebuild … --from-backup <server> --isolate`
+  ([docs/rebuild-server.md](docs/rebuild-server.md)).
+- **Folders on different hostkit versions:** install one with `uv tool
+  install`; for a folder pinned to another, hostkit prints the `uvx` command
+  that runs that version without installing it ([the version pin](#the-version-pin)).
+
 ## The version pin
 
 A server folder names the hostkit it is operated with, in its `host_vars`:
