@@ -78,6 +78,18 @@
           By-Hash: Yes
       register: monitoring_netdata_repo
 
+    # netdata depends on its plugin packages at exactly its own version, but apt
+    # picks the newest of each: once Netdata publishes a newer release, a pinned
+    # install fails with "held broken packages". Pin them all to the same version.
+    - name: Pin every Netdata package to the same version
+      ansible.builtin.copy:
+        dest: /etc/apt/preferences.d/netdata
+        mode: "0644"
+        content: |
+          Package: netdata netdata-*
+          Pin: version {{ monitoring_netdata_version }}*
+          Pin-Priority: 1001
+
     # Held (below): without allow_change_held_packages apt refuses a new pin.
     - name: Install Netdata at the pinned version
       ansible.builtin.apt:

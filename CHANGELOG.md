@@ -4,6 +4,28 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.3.2 — 2026-11-14
+
+A patch release: one new optional setting, and a fix for fresh Netdata
+installs. A server folder that does not set `edge.publish` renders the same
+files as with 0.3.1.
+
+### Added
+- `edge.publish` (default `true`). With `tls: proxy` and `publish: false`,
+  nginx publishes no host port: a proxy on the server's own edge network (a
+  tunnel such as `cloudflared` reaching `nginx:8080`) is the only way in, so
+  nothing answers on the server's address even though Docker's published
+  ports skip ufw. The render refuses `publish: false` with `caddy` or
+  `certs`, and anything other than true or false. Server folders that do not
+  set it render the same files as before.
+
+### Fixed
+- A fresh install of Netdata no longer fails once Netdata publishes a newer
+  release than `monitoring_netdata_version`: its plugin packages are pinned to
+  the same version (`/etc/apt/preferences.d/netdata`). Before, apt picked the
+  newest plugins, which require the newest `netdata`, and stopped with "held
+  broken packages" (seen with 2.12.2 pinned and 2.12.3 out).
+
 ## 0.3.1 — 2026-11-02
 
 A patch release: nothing a server folder must contain changes, and a server

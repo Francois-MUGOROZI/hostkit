@@ -30,6 +30,10 @@ edge:
   # the visitor is (X-Forwarded-For) and which scheme they used. Required for
   # proxy; with caddy or certs, for a CDN in front.
   trusted_proxies: []
+  # proxy only: false publishes no host port. For a proxy on this host's edge
+  # network (a tunnel such as cloudflared reaching nginx:8080): nothing is
+  # reachable from outside, also past the firewall (Docker's ports skip ufw).
+  publish: true
   # certs: one entry per certificate, files relative to <root_dir>/infra/certs/
   # (symlinks followed, e.g. certbot's live/). Every site's hosts must be
   # covered by one entry; a deploy copies them and reloads nginx.
