@@ -22,7 +22,7 @@ do not change.
 | `edge.tls` | In front of nginx | Ports on the host | Certificates |
 |---|---|---|---|
 | `caddy` (default) | Caddy | Caddy: 80, 443 | Let's Encrypt, on first use (`edge.acme_email` required) |
-| `proxy` | another proxy: a CDN, a tunnel, a load balancer | nginx: 80 | the proxy's |
+| `proxy` | another proxy: a CDN, a tunnel, a load balancer | nginx: 80 (none with `edge.publish: false`) | the proxy's |
 | `certs` | nothing: nginx terminates TLS | nginx: 80, 443 | files you supply (`edge.certs`) |
 
 Changing the mode:
@@ -72,8 +72,16 @@ hostkit:
 
   ```yaml
   hostkit:
-    edge: {tls: proxy, trusted_proxies: [172.23.0.250/32]}
+    edge: {tls: proxy, trusted_proxies: [172.23.0.250/32], publish: false}
   ```
+
+  `publish: false` leaves nginx without a host port: the tunnel reaches it
+  over the edge network, and nothing on the server answers from outside,
+  firewall or not (Docker's published ports skip ufw). Only `proxy` mode
+  accepts it; `caddy` and `certs` must publish theirs. Pair it with
+  `firewall_allow_tcp` limited to the SSH port in the host_vars, since nothing
+  needs 80 or 443 open. `hostkit check-server` then finds no web port at the
+  server's address: expected, the sites answer only through the tunnel.
 
   `hostkit drift` reports a container no stack started
   ("container tunnel: not from any deployed stack"). Expected; to keep the

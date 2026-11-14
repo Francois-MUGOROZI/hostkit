@@ -542,6 +542,13 @@ class Model:
             self.err("hostkit.edge.ipv6", f"not supported with tls: {tls} yet (nginx listens on IPv4 there)")
         if tls == "proxy" and not (e.get("trusted_proxies") or []):
             self.err("hostkit.edge.trusted_proxies", "required with tls: proxy (the addresses the proxy connects from)")
+        publish = e.get("publish", True)
+        if not isinstance(publish, bool):
+            self.err("hostkit.edge.publish", f"{publish!r}: true or false")
+            publish = True
+        if not publish and tls != "proxy":
+            self.err("hostkit.edge.publish", f"false only with tls: proxy (a proxy on this host's edge network); "
+                     f"tls: {tls} must publish its ports")
         certs = []
         if tls == "certs":
             names = {}
@@ -574,7 +581,7 @@ class Model:
                                  " (one certificate per site)")
                     else:
                         site["cert"] = covering[0]["name"]
-        return {"tls": tls, "trusted_proxies": proxies, "certs": certs,
+        return {"tls": tls, "trusted_proxies": proxies, "certs": certs, "publish": publish,
                 "certs_dir": f"{self.root}/config/edge/certs", "certs_source": f"{self.root}/infra/certs"}
 
     @staticmethod
@@ -672,9 +679,12 @@ class Model:
         if tls["tls"] != "caddy":
             # nginx faces the visitors (or the proxy) itself: unprivileged, it
             # listens on 8080/8443 and Docker publishes 80/443 to them.
+            # With publish: false (proxy mode only) the proxy runs on this host's
+            # edge network and reaches nginx:8080 there: no host port at all.
             published = [("80", "8080")] + ([("443", "8443")] if tls["tls"] == "certs" else [])
-            nginx["ports"] = [f"0.0.0.0:{h}:{c}" for h, c in published] + (
-                [f"[::]:{h}:{c}" for h, c in published] if e.get("ipv6") else [])
+            if tls.get("publish", True):
+                nginx["ports"] = [f"0.0.0.0:{h}:{c}" for h, c in published] + (
+                    [f"[::]:{h}:{c}" for h, c in published] if e.get("ipv6") else [])
             if tls["tls"] == "certs":
                 nginx["volumes"].append(f"{tls['certs_dir']}:/etc/nginx/certs:ro")
         services = {"caddy": caddy, "nginx": nginx} if tls["tls"] == "caddy" else {"nginx": nginx}

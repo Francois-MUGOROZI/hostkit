@@ -447,6 +447,25 @@ def test_proxy_runs_nginx_alone_on_port_80_without_caddy_backup():
     assert "edge_caddy_data" not in m["backup"]["volumes"]
 
 
+def test_proxy_with_publish_false_publishes_no_port():
+    server = hostkit.merge(tls("proxy", trusted_proxies=["172.23.0.250/32"], publish=False), {"edge": {"acme_email": ""}})
+    m = build(one_site(), {"shop": compose()}, server)
+    assert m["errors"] == []
+    nginx = m["compose"]["edge"]["services"]["nginx"]
+    assert "ports" not in nginx and nginx["expose"] == ["8080"]
+
+
+def test_publish_false_is_refused_outside_proxy_mode():
+    for mode, extra in (("caddy", {}), ("certs", {"certs": [CERT]})):
+        errors = build(one_site(), {"shop": compose()}, tls(mode, publish=False, **extra))["errors"]
+        assert any(e.startswith("hostkit.edge.publish: false only with tls: proxy") for e in errors), mode
+
+
+def test_publish_must_be_a_boolean():
+    errors = build(one_site(), {"shop": compose()}, tls("proxy", trusted_proxies=["203.0.113.0/24"], publish="no"))["errors"]
+    assert any(e.startswith("hostkit.edge.publish: 'no': true or false") for e in errors)
+
+
 def test_certs_needs_entries_that_cover_every_site():
     assert any(e.startswith("hostkit.edge.certs: required") for e in build(one_site(), {"shop": compose()}, tls("certs"))["errors"])
     other = dict(CERT, hosts=["blog.example.com"])
