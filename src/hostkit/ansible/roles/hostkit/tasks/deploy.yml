@@ -41,6 +41,23 @@
       delegate_to: localhost
       check_mode: false
 
+# edge.tunnel: its token stays on the server. Checked before anything changes,
+# so a missing file never leaves the edge half started.
+- name: The tunnel's token file (edge.tunnel)
+  ansible.builtin.stat:
+    path: "{{ hostkit_model.edge.tunnel.env_file }}"
+  register: hostkit_tunnel_env
+  when: hostkit_model.edge.tunnel is not none
+
+- name: The tunnel's token file is there
+  ansible.builtin.assert:
+    that: hostkit_tunnel_env.stat.exists
+    fail_msg: >-
+      {{ hostkit_model.edge.tunnel.env_file }} is missing on the server: write TUNNEL_TOKEN=<the tunnel's token>
+      into it (mode 600; Cloudflare Zero Trust > Networks > Tunnels), see docs/edge.md.
+    quiet: true
+  when: hostkit_model.edge.tunnel is not none
+
 - name: The server command (hostkit)
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../ops/hostkit.py"

@@ -466,6 +466,59 @@ def test_publish_must_be_a_boolean():
     assert any(e.startswith("hostkit.edge.publish: 'no': true or false") for e in errors)
 
 
+def tunnel(**t):
+    return hostkit.merge(tls("proxy", publish=False, tunnel={"enabled": True, **t}), {"edge": {"acme_email": ""}})
+
+
+def test_tunnel_is_off_by_default_and_adds_nothing():
+    server = hostkit.merge(tls("proxy", trusted_proxies=["203.0.113.0/24"]), {"edge": {"acme_email": ""}})
+    m = build(one_site(), {"shop": compose()}, server)
+    assert m["errors"] == [] and m["edge"]["tunnel"] is None
+    assert set(m["compose"]["edge"]["services"]) == {"nginx"}
+
+
+def test_tunnel_runs_cloudflared_in_the_edge_stack_at_its_address():
+    m = build(one_site(), {"shop": compose()}, tunnel())
+    assert m["errors"] == []
+    edge = m["compose"]["edge"]
+    assert set(edge["services"]) == {"nginx", "tunnel"}
+    t = edge["services"]["tunnel"]
+    assert t["image"] == PLATFORM["edge"]["tunnel"]["image"] and "@sha256:" in t["image"]
+    assert t["command"] == ["tunnel", "--no-autoupdate", "run"]
+    assert t["env_file"] == [f"{ROOT}/infra/tunnel.env"]
+    assert t["networks"] == {"edge_network": {"ipv4_address": "172.23.0.250"}}
+    assert t["read_only"] is True and t["cap_drop"] == ["ALL"] and "ports" not in t
+    assert t["labels"] == {"hostkit.role": "tunnel"} and t["depends_on"] == ["nginx"]
+    assert t["oom_score_adj"] == -900                 # core, like nginx
+    assert "edge_network" in edge["networks"]
+    assert "ports" not in edge["services"]["nginx"]
+
+
+def test_tunnel_address_is_trusted_without_a_trusted_proxies_entry():
+    m = build(one_site(), {"shop": compose()}, tunnel(address="172.23.0.251"))
+    assert m["errors"] == [] and m["edge"]["trusted_proxies"] == ["172.23.0.251/32"]
+    both = hostkit.merge(tunnel(), {"edge": {"trusted_proxies": ["172.23.0.250/32", "10.0.0.0/8"]}})
+    assert build(one_site(), {"shop": compose()}, both)["edge"]["trusted_proxies"] == ["172.23.0.250/32", "10.0.0.0/8"]
+
+
+def test_tunnel_is_refused_outside_proxy_mode():
+    errors = build(one_site(), {"shop": compose()}, tls("caddy", tunnel={"enabled": True}))["errors"]
+    assert any(e.startswith("hostkit.edge.tunnel: only with tls: proxy") for e in errors)
+
+
+@pytest.mark.parametrize("setting, where", [
+    ({"enabled": "yes"}, "hostkit.edge.tunnel.enabled"),
+    ({"image": "cloudflare/cloudflared:latest"}, "hostkit.edge.tunnel.image"),
+    ({"address": "10.0.0.5"}, "hostkit.edge.tunnel.address"),        # outside networks.edge
+    ({"address": "172.23.0.0"}, "hostkit.edge.tunnel.address"),      # the network's own address
+    ({"address": "tunnel"}, "hostkit.edge.tunnel.address"),
+    ({"env_file": "infra/tunnel.env"}, "hostkit.edge.tunnel.env_file"),
+])
+def test_tunnel_settings_are_checked(setting, where):
+    errors = build(one_site(), {"shop": compose()}, tunnel(**setting))["errors"]
+    assert any(e.startswith(where) for e in errors), errors
+
+
 def test_certs_needs_entries_that_cover_every_site():
     assert any(e.startswith("hostkit.edge.certs: required") for e in build(one_site(), {"shop": compose()}, tls("certs"))["errors"])
     other = dict(CERT, hosts=["blog.example.com"])

@@ -4,6 +4,28 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.3.3 — 2026-12-02
+
+A patch release: one new optional setting. A server folder that does not turn
+`edge.tunnel` on renders the same files as with 0.3.2.
+
+### Added
+- `edge.tunnel` (default off, `tls: proxy` only): hostkit runs a Cloudflare
+  Tunnel (`cloudflared`, pinned by digest) in the edge stack, next to nginx,
+  at a fixed address on the edge network (`172.23.0.250` by default), and
+  nginx trusts that address without a `trusted_proxies` entry. The token
+  stays on the server in `<root_dir>/infra/tunnel.env` (`TUNNEL_TOKEN=`);
+  the deploy stops before changing anything when the file is missing. Being
+  hostkit's own container, the tunnel is no longer reported by `hostkit
+  drift` nor, once a day, by the security watch ("a container hostkit did
+  not start"), as a tunnel started by hand was. docs/edge.md says how to
+  move one started by hand without a gap.
+
+### Fixed
+- docs/edge.md and defaults.yml: a `drift.ignore` pattern is matched against
+  the whole container name (`container proxy-*` for Compose's
+  `proxy-proxy-1`); the example `container tunnel` matched nothing.
+
 ## 0.3.2 — 2026-11-14
 
 A patch release: one new optional setting, and a fix for fresh Netdata
