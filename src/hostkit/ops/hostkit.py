@@ -1552,7 +1552,7 @@ def cmd_drift(_):
 def drift_not_ignored(lines, patterns):
     """The drift lines no `drift.ignore` pattern covers. A pattern is matched
     against what comes before a line's first ':' — a path, or `container
-    <name>` for a container that no stack started (e.g. a tunnel)."""
+    <name>` for a container that no stack started (e.g. a proxy run on its own)."""
     return [line for line in lines if not any(fnmatch.fnmatch(line.split(":")[0], g) for g in patterns)]
 
 

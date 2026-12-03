@@ -22,7 +22,7 @@ do not change.
 | `edge.tls` | In front of nginx | Ports on the host | Certificates |
 |---|---|---|---|
 | `caddy` (default) | Caddy | Caddy: 80, 443 | Let's Encrypt, on first use (`edge.acme_email` required) |
-| `proxy` | another proxy: a CDN, a tunnel, a load balancer | nginx: 80 (none with `edge.publish: false`) | the proxy's |
+| `proxy` | another proxy: a CDN, a tunnel (`edge.tunnel` runs one), a load balancer | nginx: 80 (none with `edge.publish: false`) | the proxy's |
 | `certs` | nothing: nginx terminates TLS | nginx: 80, 443 | files you supply (`edge.certs`) |
 
 Changing the mode:
@@ -56,24 +56,28 @@ hostkit:
 - `proxy`: required. Only these addresses (and localhost) may connect at
   all: nginx answers anyone else 403. Docker publishes port 80 past the
   host's firewall, so nginx does this itself.
-- A proxy on the same host (a tunnel such as `cloudflared`): run it as a
-  container on the edge network at a fixed address, connecting to
-  `http://nginx:8080`, and trust that one address:
-
-  ```yaml
-  # the tunnel's own compose file
-  services:
-    tunnel:
-      networks:
-        edge: {ipv4_address: 172.23.0.250}
-  networks:
-    edge: {external: true, name: edge_network}
-  ```
+- A Cloudflare Tunnel: hostkit runs it in the edge stack, next to nginx
+  (`edge.tunnel`). cloudflared connects out to Cloudflare and reaches
+  `http://nginx:8080` from a fixed address on the edge network, which nginx
+  trusts on its own (no `trusted_proxies` entry needed):
 
   ```yaml
   hostkit:
-    edge: {tls: proxy, trusted_proxies: [172.23.0.250/32], publish: false}
+    edge:
+      tls: proxy
+      publish: false
+      tunnel: {enabled: true}   # address 172.23.0.250, token in <root_dir>/infra/tunnel.env
   ```
+
+  The tunnel's token never goes in the server folder: write
+  `TUNNEL_TOKEN=<token>` (Cloudflare Zero Trust > Networks > Tunnels) into
+  `<root_dir>/infra/tunnel.env` on the server, mode 600, before the deploy
+  (the deploy stops before changing anything when the file is missing). Each
+  public hostname of the tunnel points at `http://nginx:8080`. The settings
+  are `image` (pinned by digest), `address` and `env_file`
+  ([defaults.yml](../src/hostkit/defaults.yml)). The container has no
+  healthcheck (the image has no shell): one that cannot connect, a wrong
+  token for instance, keeps restarting and `hostkit up` reports it.
 
   `publish: false` leaves nginx without a host port: the tunnel reaches it
   over the edge network, and nothing on the server answers from outside,
@@ -83,14 +87,19 @@ hostkit:
   needs 80 or 443 open. `hostkit check-server` then finds no web port at the
   server's address: expected, the sites answer only through the tunnel.
 
-  `hostkit drift` reports a container no stack started
-  ("container tunnel: not from any deployed stack"). Expected; to keep the
-  daily check quiet, name it in the server's settings:
-
-  ```yaml
-  hostkit:
-    drift: {ignore: ["container tunnel"]}
-  ```
+  Moving a tunnel you started yourself into hostkit without a gap: Cloudflare
+  spreads the traffic over every connector of a tunnel, so give hostkit's a
+  different address (`address: 172.23.0.251`), deploy, check the new
+  connector in Cloudflare, then stop the old container. Keep the old
+  address in `trusted_proxies` until it is gone.
+- Another proxy on the same host: run it yourself as a container on the edge
+  network at a fixed address connecting to `http://nginx:8080`, and trust
+  that address (`trusted_proxies: [172.23.0.250/32]`). hostkit did not start
+  it, so `hostkit drift` reports it; name it in `drift.ignore` (a glob
+  matched against the whole container name, e.g. `container proxy-*` for
+  Compose's `proxy-proxy-1`). The hourly security watch reports it too ("a
+  container hostkit did not start"), once a day while it runs: it has no
+  setting to leave one out.
 
   Avoid trusting a Docker gateway address instead (a proxy running on the
   host, reaching nginx through the published port, arrives from one, e.g.

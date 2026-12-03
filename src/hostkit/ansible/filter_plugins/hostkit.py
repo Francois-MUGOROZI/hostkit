@@ -540,8 +540,12 @@ class Model:
                 self.err("hostkit.edge.trusted_proxies", f"{c!r} is not an address or CIDR range")
         if tls != "caddy" and e.get("ipv6"):
             self.err("hostkit.edge.ipv6", f"not supported with tls: {tls} yet (nginx listens on IPv4 there)")
-        if tls == "proxy" and not (e.get("trusted_proxies") or []):
-            self.err("hostkit.edge.trusted_proxies", "required with tls: proxy (the addresses the proxy connects from)")
+        tunnel = self.edge_tunnel(tls)
+        if tunnel and f"{tunnel['address']}/32" not in proxies:
+            proxies.append(f"{tunnel['address']}/32")     # the tunnel is the proxy nginx trusts
+        if tls == "proxy" and not tunnel and not (e.get("trusted_proxies") or []):
+            self.err("hostkit.edge.trusted_proxies", "required with tls: proxy (the addresses the proxy connects from), "
+                     "unless edge.tunnel is on")
         publish = e.get("publish", True)
         if not isinstance(publish, bool):
             self.err("hostkit.edge.publish", f"{publish!r}: true or false")
@@ -581,8 +585,35 @@ class Model:
                                  " (one certificate per site)")
                     else:
                         site["cert"] = covering[0]["name"]
-        return {"tls": tls, "trusted_proxies": proxies, "certs": certs, "publish": publish,
+        return {"tls": tls, "trusted_proxies": proxies, "certs": certs, "publish": publish, "tunnel": tunnel,
                 "certs_dir": f"{self.root}/config/edge/certs", "certs_source": f"{self.root}/infra/certs"}
+
+    def edge_tunnel(self, tls):
+        """edge.tunnel resolved ({image, address, env_file}), or None when off."""
+        t, w = self.s["edge"].get("tunnel") or {}, "hostkit.edge.tunnel"
+        enabled = t.get("enabled", False)
+        if not isinstance(enabled, bool):
+            self.err(f"{w}.enabled", f"{enabled!r}: true or false")
+            return None
+        if not enabled:
+            return None
+        if tls != "proxy":
+            self.err(w, f"only with tls: proxy (Cloudflare terminates TLS); tls: {tls} has its own front")
+        image = str(t.get("image") or "")
+        if "@sha256:" not in image:
+            self.err(f"{w}.image", "pin the image by digest (tag@sha256:…)")
+        subnet = ipaddress.ip_network(self.s["networks"]["edge"]["subnet"], strict=False)
+        address = str(t.get("address") or "")
+        try:
+            ip = ipaddress.ip_address(address)
+            if ip.version != 4 or ip not in subnet or ip in (subnet.network_address, subnet.broadcast_address):
+                raise ValueError
+        except ValueError:
+            self.err(f"{w}.address", f"{address!r}: an IPv4 address inside networks.edge ({subnet})")
+        env_file = fill(str(t.get("env_file") or ""), self.root)
+        if not env_file.startswith("/"):
+            self.err(f"{w}.env_file", f"{env_file!r}: an absolute path on the server ({{root}} allowed)")
+        return {"image": image, "address": address, "env_file": env_file}
 
     @staticmethod
     def covers(names, host):
@@ -688,6 +719,18 @@ class Model:
             if tls["tls"] == "certs":
                 nginx["volumes"].append(f"{tls['certs_dir']}:/etc/nginx/certs:ro")
         services = {"caddy": caddy, "nginx": nginx} if tls["tls"] == "caddy" else {"nginx": nginx}
+        if tls.get("tunnel"):
+            t = tls["tunnel"]
+            # cloudflared connects out to Cloudflare and forwards to nginx:8080
+            # (the routes are the tunnel's public hostnames, set in Cloudflare).
+            # No healthcheck: the image has no shell; a tunnel that cannot start
+            # (a wrong token) restarts and `hostkit up` reports it not healthy.
+            services["tunnel"] = {
+                "image": t["image"], "restart": "unless-stopped",
+                "command": ["tunnel", "--no-autoupdate", "run"], "env_file": [t["env_file"]],
+                "read_only": True, "security_opt": ["no-new-privileges:true"], "cap_drop": ["ALL"],
+                "networks": {self.net("edge"): {"ipv4_address": t["address"]}}, "depends_on": ["nginx"],
+                "logging": self.logging(), "labels": {"hostkit.role": "tunnel"}}
         for key, svc in services.items():
             if names.get(key):
                 svc["container_name"] = names[key]

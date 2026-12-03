@@ -34,6 +34,16 @@ edge:
   # network (a tunnel such as cloudflared reaching nginx:8080): nothing is
   # reachable from outside, also past the firewall (Docker's ports skip ufw).
   publish: true
+  # proxy only: a Cloudflare Tunnel that hostkit runs in the edge stack, next
+  # to nginx (docs/edge.md). cloudflared connects out to Cloudflare and reaches
+  # nginx:8080 from `address` on the edge network; nginx trusts that address
+  # on its own (no trusted_proxies entry needed). The tunnel's token stays on
+  # the server, in `env_file` (TUNNEL_TOKEN=…, mode 600).
+  tunnel:
+    enabled: false
+    image: cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
+    address: 172.23.0.250                # a fixed IPv4 address on networks.edge
+    env_file: "{root}/infra/tunnel.env"
   # certs: one entry per certificate, files relative to <root_dir>/infra/certs/
   # (symlinks followed, e.g. certbot's live/). Every site's hosts must be
   # covered by one entry; a deploy copies them and reloads nginx.
@@ -306,9 +316,10 @@ app:
     writable: {}
 
 # The daily drift check (hostkit drift). `ignore`: what it does not report, as
-# shell globs matched against the start of a report line: a path (a rollback
-# copy kept on purpose until a date), or `container <name>` for a container no
-# stack started (a tunnel run on its own, see docs/edge.md).
+# shell globs matched against all of a report line before its first ':': a path
+# (a rollback copy kept on purpose until a date), or `container <name>` for a
+# container no stack started, by its whole name (`container proxy-*` for a
+# proxy run on its own as Compose's proxy-proxy-1, see docs/edge.md).
 drift:
   ignore: []
 
