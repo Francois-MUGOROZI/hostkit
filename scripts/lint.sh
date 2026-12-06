@@ -34,7 +34,7 @@ check_ansible() {
 
 check_python() {
   local tmp; tmp="$(mktemp -d)"
-  PYTHONPYCACHEPREFIX="$tmp" python3 -m py_compile "$ROOT"/src/hostkit/*.py "$ROOT"/src/hostkit/ops/*.py \
+  PYTHONPYCACHEPREFIX="$tmp" python3 -m py_compile "$ROOT"/src/hostkit/*.py "$ROOT"/src/hostkit/ops/*.py "$ROOT"/src/hostkit/ansible/roles/*/files/*.py \
     "$ROOT"/src/hostkit/ci/edge-test/*.py "$ROOT"/src/hostkit/ansible/filter_plugins/*.py
   local rc=$?; rm -rf "$tmp"; return "$rc"
 }

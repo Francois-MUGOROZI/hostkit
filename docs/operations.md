@@ -138,7 +138,10 @@ have their own format.
 | `back after reboot: all N stacks healthy` | the server rebooted and everything came back | nothing; a reboot you did not plan (the provider, a crash) is worth a look at `journalctl -b -1` |
 | `back after reboot: … NOT healthy` | after a reboot, a stack did not come back | the email names the container and why; `hostkit status`, `docker logs <container>`; then `hostkit up <stack>` |
 | `FAILED: hostkit-boot.service` | the boot recovery itself failed or took over 30 minutes | `journalctl -u hostkit-boot -b`; then `hostkit up` |
-| `updates installed` / `rebooting` | the monthly security updates | nothing; the boot report follows a reboot |
+| `security fix pending (critical): USN-…` | the monthly check: a published Ubuntu fix of critical priority is not in effect here (each finding once) | install it soon, at a time you pick: `hostkit-update now --reboot` (a kernel fix needs the reboot), or `hostkit-update now` and `systemctl reboot` later |
+| `pending updates: N (S security)` | the quarterly list of every pending update; nothing was installed | plan a time: `hostkit-update now [--reboot]` for the security ones; the others by hand (`apt-get upgrade`) if wanted |
+| `FAILED: hostkit-update-critical.service` / `-report.service` | the check could not run (Canonical's data not reachable or not readable, oscap failed); the reason is in the email | look again the next day (`hostkit-update critical` by hand); a lasting failure means the check is blind |
+| `updates installed` / `rebooting` | `hostkit-update now` ran (or the window, in `install` mode) | nothing; the boot report follows a reboot |
 | `update run FAILED` / `reboot needed` | the update did not finish, or waits for a reboot | `/var/lib/hostkit-update/last.log`; reboot in a quiet hour: `systemctl reboot` |
 
 #### hostkit's own runs and the watch

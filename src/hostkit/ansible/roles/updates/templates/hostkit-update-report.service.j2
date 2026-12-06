@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/updates). Installs nothing. A check that cannot
+# run fails the unit, and OnFailure= emails why (roles/monitoring).
+[Unit]
+Description=Quarterly report of every pending update
+After=network-online.target
+Wants=network-online.target
+OnFailure=hostkit-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostkit-update report

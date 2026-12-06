@@ -1,7 +1,7 @@
 # Upgrading what hostkit pins
 
-Nothing hostkit installs updates itself, except Ubuntu's security updates
-once a month. Every other version is pinned, either in hostkit or in your server folder.
+Nothing hostkit installs updates itself: Ubuntu's are checked and emailed,
+and installed when you run `hostkit-update now` (below). Every other version is pinned, either in hostkit or in your server folder.
 Moving a pin in your server folder is a change like any other: a pull request,
 CI, then a deploy. There are no update bots on purpose: you check yourself.
 
@@ -24,7 +24,7 @@ CI, then a deploy. There are no update bots on purpose: you check yourself.
 | Docker | five apt package versions, held | `roles/docker/defaults/main.yml`: `docker_packages` | `hostkit host <server-folder> --tags docker` |
 | Netdata | apt version, held | `roles/monitoring/defaults/main.yml`: `monitoring_netdata_version` | `hostkit host <server-folder> --tags monitoring` |
 | Grype (image scanner) | release and its sha256 per architecture | `roles/security/defaults/main.yml`: `security_grype_*` | `hostkit host <server-folder> --tags security` |
-| restic, msmtp, fail2ban and other Ubuntu packages | not pinned | Ubuntu's security updates | the monthly window, or `hostkit-update now` |
+| restic, msmtp, fail2ban and other Ubuntu packages | not pinned | Ubuntu's security updates | `hostkit-update now [--reboot]` on the server, when the update emails say so |
 | CI tools | image tags and versions | your repository's CI workflow | the pull request itself |
 | Apps' images | moving references (`:main`) | each app's `compose.yml` | the app team's build, then `hostkit up <app> --pull always` |
 
@@ -88,10 +88,16 @@ The install refuses a download whose sha256 differs.
 
 ## Ubuntu
 
-The `updates` role installs security updates on the first Sunday of the month
-at 04:00 (the server's own timezone, `updates_schedule`), reboots only when one requires it, and emails what
-changed. For an urgent fix, run `hostkit-update now` on the server; it emails the
-same report. Held packages are left alone.
+Nothing installs Ubuntu's updates on its own (`updates_mode: check`, since
+0.4.0). The `updates` role emails instead: on the first Sunday of each month
+when a pending security fix is of Ubuntu priority critical
+(`updates_critical_priorities`), and every 3 months a list of every pending
+update with whether a reboot would follow. Install at a time you pick, on the
+server: `hostkit-update now` (never reboots; says when a reboot is needed), or
+`hostkit-update now --reboot`. It emails what changed; held packages are left
+alone. After a reboot the boot report says whether every stack came back
+([operations.md](operations.md#after-a-reboot)). `updates_mode: install` keeps
+0.3's monthly install window instead ([the role](../src/hostkit/ansible/README.md#updates-rolesupdates)).
 
 A new Ubuntu release is a change to hostkit itself, not an update. The server
 contract names Ubuntu 24.04 (`bootstrap_os` in hostkit's `bootstrap.yml`), and the

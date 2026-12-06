@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/updates).
+[Unit]
+Description=Monthly check for pending security fixes of the chosen priorities
+
+[Timer]
+OnCalendar={{ updates_critical_schedule }}
+RandomizedDelaySec=10m
+# Missed while the server was off: runs at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

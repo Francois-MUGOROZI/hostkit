@@ -1,0 +1,5 @@
+Definition oval:com.ubuntu.noble:def:904510000000: true
+Definition oval:com.ubuntu.noble:def:900020000000: false
+Definition oval:com.ubuntu.noble:def:900010000000: true
+Definition oval:com.ubuntu.noble:def:100: true
+Evaluation done.
