@@ -225,6 +225,33 @@ def wait_healthy(stack, timeout):
         time.sleep(3)
 
 
+# The daemon's error for a container whose image mount (type: image volume)
+# is gone, as after a reboot: Docker 29 starts it with the mount's old overlay
+# path ("cannot access path <overlay>/merged/<subpath>: lstat …"), or reports
+# at its own restart "failed to prepare mount points … mount does not exist".
+IMAGE_MOUNT_ERRORS = (re.compile(r"cannot access path (/\S+/merged)(?:/\S*)?: "),
+                      re.compile(r"failed to prepare mount points.*mount does not exist"))
+
+
+def broken_image_mounts(stack, output):
+    """The stack's stopped containers that cannot start because Docker cannot
+    prepare an image they mount: their own error (from compose's output or
+    the daemon's record) names that failure, and they do mount an image."""
+    out = []
+    for c in containers(project(stack)):
+        sources = {m.get("Source") for m in c.get("Mounts") or [] if m.get("Type") == "image"}
+        if c["State"]["Status"] == "running" or not sources:
+            continue
+        name = c["Name"].lstrip("/")
+        said = [line for line in output.splitlines() if re.search(rf"\bContainer {re.escape(name)}\s", line)]
+        for text in said + [c["State"].get("Error") or ""]:
+            m = IMAGE_MOUNT_ERRORS[0].search(text)
+            if (m and m.group(1) in sources) or IMAGE_MOUNT_ERRORS[1].search(text):
+                out.append(name)
+                break
+    return out
+
+
 def cmd_up(a):
     stacks = a.stacks or order()
     ok = True
@@ -242,6 +269,15 @@ def cmd_up(a):
             continue
         log(f"up {s}")
         r = compose(s, "up", "-d", "--remove-orphans", "--pull", a.pull, check=False, pull=a.pull)
+        broken = broken_image_mounts(s, r.stdout + r.stderr) if r.returncode != 0 else []
+        if broken:
+            # After a reboot Docker cannot prepare the image a container mounts
+            # (type: image volume); starting it again fails the same way. A new
+            # container, through the same compose path (labels, HOSTKIT_IMAGES_*), starts.
+            for name in broken:
+                log(f"{s}: {name} cannot mount its image (Docker lost it at the restart): recreating it")
+                run(["docker", "rm", "-f", name])
+            r = compose(s, "up", "-d", "--remove-orphans", "--pull", a.pull, check=False, pull=a.pull)
         if r.returncode != 0:
             sys.exit(f"hostkit: {s}: compose up failed:\n{r.stderr.strip()}")
         healthy = wait_healthy(s, a.timeout)
