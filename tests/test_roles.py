@@ -445,3 +445,31 @@ def test_host_and_deploy_bracket_their_run_for_the_security_watch(tmp_path):
         assert ("predates run-end" in r2.stdout) == (version == "0.3.0"), version
     cmd.unlink()                                                    # no command at all (before the first host run)
     assert run(start).returncode == 0 and run(ends[0]).returncode == 0
+
+
+def postrotate_scripts(text):
+    return [m.strip() for m in text.split("postrotate")[1:] for m in [m.split("endscript")[0]]]
+
+
+def test_log_rotation_reopens_nginx_logs_without_a_docker_kill(tmp_path):
+    # Docker records any `docker kill` (a signal included) as a manual stop:
+    # restart: unless-stopped then leaves the router down after a reboot.
+    rendered = (HOME / "examples" / "hello-server" / "rendered" / "logrotate" / "hostkit-nginx").read_text()
+    scripts = postrotate_scripts(rendered)
+    assert len(scripts) == 2
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "docker").write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n[ "$1" = ps ] && echo abc123\nexit 0\n')
+    (stub / "docker").chmod(0o755)
+    for script in scripts:
+        calls = tmp_path / "calls"
+        calls.unlink(missing_ok=True)
+        subprocess.run(["sh", "-ec", script], check=True,
+                       env={"PATH": f"{stub}:/usr/bin:/bin", "CALLS": str(calls)})
+        lines = calls.read_text().splitlines()
+        assert lines == ["ps -q --filter label=hostkit.role=router",
+                         "exec abc123 nginx -s reopen -c /etc/nginx/hostkit/nginx.conf"], lines
+    template = (HOME / "ansible" / "roles" / "hostkit" / "templates" / "logrotate.j2").read_text()
+    for script in postrotate_scripts(template):
+        code = [ln for ln in script.splitlines() if not ln.strip().startswith("#")]
+        assert not [ln for ln in code if "docker kill" in ln or "docker stop" in ln], code
