@@ -16,8 +16,10 @@
     delaycompress
     sharedscripts
     postrotate
-        # nginx reopens its log files on USR1.
-        docker ps -q --filter label=hostkit.role=router | xargs -r docker kill -s USR1 >/dev/null
+        # nginx reopens its log files. Through docker exec, never docker kill:
+        # Docker counts any kill as a manual stop, and restart: unless-stopped
+        # then leaves the router down after the next reboot.
+        docker ps -q --filter label=hostkit.role=router | xargs -r -I{} docker exec {} nginx -s reopen -c /etc/nginx/hostkit/nginx.conf >/dev/null
     endscript
 }
 
@@ -36,8 +38,10 @@
     delaycompress
     sharedscripts
     postrotate
-        # nginx reopens its log files on USR1.
-        docker ps -q --filter label=hostkit.role=router | xargs -r docker kill -s USR1 >/dev/null
+        # nginx reopens its log files. Through docker exec, never docker kill:
+        # Docker counts any kill as a manual stop, and restart: unless-stopped
+        # then leaves the router down after the next reboot.
+        docker ps -q --filter label=hostkit.role=router | xargs -r -I{} docker exec {} nginx -s reopen -c /etc/nginx/hostkit/nginx.conf >/dev/null
     endscript
     # Files nothing writes any more (sites since removed or renamed) age out too.
     lastaction

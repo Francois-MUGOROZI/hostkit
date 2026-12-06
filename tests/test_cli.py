@@ -831,3 +831,14 @@ def test_the_docs_say_what_the_watch_learns_and_where_restic_016_needs_a_hand():
     assert all(r.startswith("|") for r in rows)                                 # no gap splits the table
     rebuild = (HOME.parents[1] / "docs" / "rebuild-server.md").read_text()
     assert "`rest:`, `b2:` or\n`sftp:` a new repository stops the host setup" in rebuild and "restic init" in rebuild
+
+
+def test_the_changelog_heads_with_this_version_and_how_to_upgrade_to_it():
+    version = (HOME / "VERSION").read_text().strip()
+    changelog = (HOME.parent.parent / "CHANGELOG.md").read_text()
+    top = changelog.split("\n## ")[1]
+    assert top.startswith(f"{version} — ")
+    assert "\n### Upgrade\n" in top                    # a minor release changes a default
+    assert version == "0.4.0" and "updates_mode: install" in top
+    example = (HOME / "examples" / "hello-server" / "host_vars" / "my-server.yml").read_text()
+    assert f'hostkit_version: "{version}"' in example

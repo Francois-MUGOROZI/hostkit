@@ -36,7 +36,7 @@ from each role's `defaults/main.yml`. To set up a new server, copy
 | `backup` | Nightly encrypted off-box backup, hourly copy of the logs (below) |
 | `monitoring` | Netdata alerts by email (below); emails when Docker restarts a container on its own, and when a container tries an outbound connection the egress allowlist refuses |
 | `security` | Security checks by email: suspicious activity hourly, system files and the apps' errors daily, image flaws and a digest of attacks weekly (below) |
-| `updates` | Security updates once a month, reboot only if needed, email report; `hostkit-update now` for urgent fixes (below) |
+| `updates` | Update checks by email (monthly: critical fixes pending; quarterly: everything pending); installs only through `hostkit-update now [--reboot]` (below) |
 
 ## What runs when
 
@@ -56,12 +56,14 @@ Times are server time (`base_timezone`) unless the schedule names a zone.
 | daily | `logrotate.timer` (Ubuntu's) | nginx's logs rotated | the app's `log_retention_days` |
 | Sunday 04:30 +≤ 5 min | `hostkit-security-images.timer` | image flaws | `security_schedule` |
 | Monday 07:00 +≤ 5 min | `hostkit-security-digest.timer` | the weekly digest | `security_schedule` |
-| first Sunday of the month, 04:00 (the server's own timezone) | `hostkit-update.timer` | security updates | `updates_schedule`, `updates_enabled` |
-| 5 min after every boot | `hostkit-update-after-boot.timer` | after an update reboot only: emails that the server is back, with `hostkit status` | — |
+| first Sunday of the month, 04:00 (the server's own timezone) +≤ 10 min | `hostkit-update-critical.timer` | the critical check (installs nothing) | `updates_critical_schedule`, `updates_critical_priorities`, `updates_enabled` |
+| first Sunday of Jan, Apr, Jul, Oct, 05:00 +≤ 10 min | `hostkit-update-report.timer` | every pending update by email (installs nothing) | `updates_report_schedule`, `updates_enabled` |
+| `updates_mode: install` only: first Sunday of the month, 04:00 | `hostkit-update.timer` | security updates installed | `updates_schedule`, `updates_reboot` |
+| at every boot, after Docker | `hostkit-boot.service` | every stack back to its app.yml state, then one email: all healthy, or what is not | `hostkit_boot_recovery` |
 | at boot, and whenever Docker restarts | `hostkit-firewall.service` | blocked addresses and egress rules | — |
 
 A run missed while the server was off happens at the next boot
-(`Persistent=true`), except `hostkit-update`: a missed window waits for the next
+(`Persistent=true`), except `hostkit-update` (install mode): a missed window waits for the next
 month. On the server, `systemctl list-timers 'hostkit-*'` shows each timer's last
 and next run.
 
@@ -477,24 +479,49 @@ ls /var/log/hostkit/security/$(date -u +%F)/
 
 ## Updates (`roles/updates`)
 
-Security updates are installed once a month in a fixed window, then the
-server reboots only if an update needs it, and an email lists what changed.
-Ubuntu's own daily install is off, so nothing changes between windows; the
-package lists still refresh daily. Held packages (Docker, Netdata) are left
-alone. Moving a pinned version: [`docs/upgrades.md`](../../../docs/upgrades.md).
+Updates are installed only when you decide to (`updates_mode: check`, the
+default since 0.4.0): no timer installs or reboots. Two checks email instead,
+and install nothing:
+
+- **critical check** (monthly): emails only when a published Ubuntu security
+  fix of a priority in `updates_critical_priorities` (default: critical only)
+  is not in effect on the server yet, once per new finding. The source is
+  Canonical's USN OVAL for the release (`updates_oval_url`,
+  security-metadata.canonical.com): each Ubuntu Security Notice is a fix in
+  the security pocket, with its CVEs, their Ubuntu priority and the fixed
+  versions; OpenSCAP (`oscap`, installed by the role) evaluates it against the
+  installed packages and the running kernel, as Canonical documents. A kernel
+  fix installed but not yet booted still counts. If the data cannot be
+  fetched or read, the unit fails and `FAILED: hostkit-update-critical.service`
+  says why: the check is never silent.
+- **full report** (every 3 months): every pending update, security or not,
+  held ones marked, and "a reboot would be needed" when the kernel, its
+  modules, the C library, D-Bus or systemd are among them.
+
+Ubuntu's own daily install is off; the package lists still refresh daily.
+Held packages (Docker, Netdata) are left alone. Moving a pinned version:
+[`docs/upgrades.md`](../../../docs/upgrades.md).
 
 | Setting | Default | What |
 |---|---|---|
-| `updates_enabled` | true | The monthly window's timer |
-| `updates_schedule` | `Sun *-*-01..07 04:00:00` | First Sunday of the month, 04:00 in the server's own timezone (`base_timezone`). Add a zone name to pin one. A window missed while the server was off is skipped |
-| `updates_reboot` | true | Reboot in the window when an update requires it. false: emails "reboot needed" and waits for you |
+| `updates_enabled` | true | false: no update timer at all |
+| `updates_mode` | `check` | `check`: only the two checks. `install`: hostkit 0.3's behaviour as well, the monthly install window (`updates_schedule`, `updates_reboot`) |
+| `updates_critical_schedule` | `Sun *-*-01..07 04:00:00` | The critical check: first Sunday of the month, 04:00 in the server's own timezone (`base_timezone`; add a zone name to pin one). Missed while the server was off: runs at the next boot |
+| `updates_critical_priorities` | `[critical]` | Ubuntu priorities that make the check email (`negligible`, `low`, `medium`, `high`, `critical`) |
+| `updates_report_schedule` | `Sun *-01,04,07,10-01..07 05:00:00` | The full report: first Sunday of January, April, July, October, 05:00 |
+| `updates_oval_url` | Canonical's USN OVAL for the release | Where the critical check reads the notices |
+| `updates_schedule` | `Sun *-*-01..07 04:00:00` | `install` mode only: the window. A window missed while the server was off is skipped |
+| `updates_reboot` | true | `install` mode only: reboot in the window when an update requires it. false: emails "reboot needed" and waits for you |
 
-Five minutes after an update reboot, `hostkit-update-after-boot` emails that the
-server is back, with `hostkit status`. A failed run is emailed too.
-
-On the server:
+Installing, on the server, at a time you pick:
 
 ```bash
-hostkit-update now                     # the same run at once, for an urgent fix (reboots if needed and allowed)
-cat /var/lib/hostkit-update/last.log   # the last run's output
+hostkit-update now                     # the security updates; never reboots, says when a reboot is needed
+hostkit-update now --reboot            # the same, then reboots if an update needs it
+hostkit-update critical                # the critical check now (emails only a new finding)
+hostkit-update report                  # the full report now (always emails)
+cat /var/lib/hostkit-update/last.log   # the last install's output
 ```
+
+After an update reboot, the boot report (`hostkit-boot.service`, [operations.md](../../../docs/operations.md#after-a-reboot))
+says the server is back and that the boot followed the update. A failed run is emailed too.

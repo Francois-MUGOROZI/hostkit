@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/updates).
+[Unit]
+Description=Quarterly report of every pending update
+
+[Timer]
+OnCalendar={{ updates_report_schedule }}
+RandomizedDelaySec=10m
+# Missed while the server was off: runs at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

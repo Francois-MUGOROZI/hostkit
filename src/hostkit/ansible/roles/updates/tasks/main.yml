@@ -1,15 +1,22 @@
-- name: Install unattended-upgrades
+- name: A known update mode
+  ansible.builtin.assert:
+    that: updates_mode in ['check', 'install']
+    fail_msg: "updates_mode is {{ updates_mode }}: check (default) or install"
+    quiet: true
+
+# oscap evaluates Canonical's USN OVAL for the critical check.
+- name: Install unattended-upgrades and OpenSCAP
   ansible.builtin.apt:
-    name: unattended-upgrades
+    name: [unattended-upgrades, openscap-scanner]
     state: present
     install_recommends: false
 
 # Package lists still refresh daily (so pending updates are known); Ubuntu's
-# own daily install is off — updates happen in the monthly window only.
+# own daily install is off — updates install only through hostkit-update.
 - name: No daily automatic upgrades
   ansible.builtin.copy:
     content: |
-      // Managed by Ansible (roles/updates): updates install in the monthly window (hostkit-update).
+      // Managed by Ansible (roles/updates): updates install only through hostkit-update.
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "0";
     dest: /etc/apt/apt.conf.d/20auto-upgrades
@@ -25,9 +32,22 @@
     group: root
     mode: "0755"
 
+- name: The checks (critical, report)
+  ansible.builtin.copy:
+    src: hostkit-update-check.py
+    dest: /usr/local/sbin/hostkit-update-check
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Its settings
   ansible.builtin.copy:
-    content: "# Managed by Ansible (roles/updates).\nREBOOT={{ updates_reboot | bool | lower }}\n"
+    content: |
+      # Managed by Ansible (roles/updates).
+      MODE={{ updates_mode }}
+      REBOOT={{ updates_reboot | bool | lower }}
+      PRIORITIES="{{ updates_critical_priorities | join(' ') | lower }}"
+      OVAL_URL={{ updates_oval_url }}
     dest: /etc/hostkit-update.conf
     owner: root
     group: root
@@ -40,21 +60,43 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [hostkit-update.service, hostkit-update.timer, hostkit-update-after-boot.service, hostkit-update-after-boot.timer]
+  loop: [hostkit-update.service, hostkit-update.timer, hostkit-update-critical.service, hostkit-update-critical.timer,
+         hostkit-update-report.service, hostkit-update-report.timer]
   notify: Reload systemd
 
 - name: Flush handlers (units must be known before enabling)
   ansible.builtin.meta: flush_handlers
 
-- name: Monthly window
+# updates_mode: check (default) — no timer installs: a server coming from 0.3
+# stops installing on its own at this run.
+- name: Monthly install window (updates_mode install only)
   ansible.builtin.systemd_service:
     name: hostkit-update.timer
-    enabled: "{{ updates_enabled }}"
-    state: "{{ 'started' if updates_enabled else 'stopped' }}"
+    enabled: "{{ updates_enabled and updates_mode == 'install' }}"
+    state: "{{ 'started' if updates_enabled and updates_mode == 'install' else 'stopped' }}"
   when: not ansible_check_mode
 
-- name: Report after an update reboot
+- name: Monthly critical check and quarterly report
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: "{{ updates_enabled }}"
+    state: "{{ 'started' if updates_enabled else 'stopped' }}"
+  loop: [hostkit-update-critical.timer, hostkit-update-report.timer]
+  when: not ansible_check_mode
+
+# Before 0.4.0 a timer of its own emailed after an update reboot; the boot
+# report of hostkit-boot.service (roles/hostkit) says it now, in its one email.
+- name: No separate report after an update reboot (part of the boot report)
   ansible.builtin.systemd_service:
     name: hostkit-update-after-boot.timer
-    enabled: true
+    enabled: false
+    state: stopped
+  failed_when: false
   when: not ansible_check_mode
+
+- name: Its old units gone
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop: [hostkit-update-after-boot.service, hostkit-update-after-boot.timer]
+  notify: Reload systemd

@@ -1,0 +1,3 @@
+ Container imgtest-web-1 Starting 
+ Container imgtest-web-1 Error response from daemon: cannot access path /var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged/usr/share/nginx/html: lstat /var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged/usr: no such file or directory 
+Error response from daemon: cannot access path /var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged/usr/share/nginx/html: lstat /var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged/usr: no such file or directory

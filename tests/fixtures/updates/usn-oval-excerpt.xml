@@ -1,0 +1,40 @@
+<oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5" xmlns:oval="http://oval.mitre.org/XMLSchema/oval-common-5">
+  <!-- The shape of Canonical's com.ubuntu.noble.usn.oval.xml (2026-12-03), definitions only. -->
+  <definitions>
+    <definition id="oval:com.ubuntu.noble:def:100" class="inventory" version="1">
+      <metadata><title>Check that Ubuntu 24.04 LTS (noble) is installed.</title><description /></metadata>
+    </definition>
+    <definition id="oval:com.ubuntu.noble:def:904510000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9045-1 -- Linux kernel vulnerability</title>
+        <reference source="USN" ref_id="USN-9045-1" ref_url="https://ubuntu.com/security/notices/USN-9045-1" />
+        <reference source="CVE" ref_id="CVE-2026-1111" ref_url="https://www.cve.org/CVERecord?id=CVE-2026-1111" />
+        <advisory from="security@ubuntu.com">
+          <severity>Critical</severity>
+          <cve href="https://ubuntu.com/security/CVE-2026-1111" priority="critical" public="20261101">CVE-2026-1111</cve>
+          <cve href="https://ubuntu.com/security/CVE-2026-1112" priority="medium" public="20261101">CVE-2026-1112</cve>
+        </advisory>
+      </metadata>
+    </definition>
+    <definition id="oval:com.ubuntu.noble:def:900010000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9001-1 -- curl vulnerabilities</title>
+        <reference source="USN" ref_id="USN-9001-1" ref_url="https://ubuntu.com/security/notices/USN-9001-1" />
+        <advisory from="security@ubuntu.com">
+          <severity>High</severity>
+          <cve href="https://ubuntu.com/security/CVE-2026-2222" priority="high" public="20261101">CVE-2026-2222</cve>
+        </advisory>
+      </metadata>
+    </definition>
+    <definition id="oval:com.ubuntu.noble:def:900020000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9002-1 -- PHP vulnerabilities</title>
+        <reference source="USN" ref_id="USN-9002-1" ref_url="https://ubuntu.com/security/notices/USN-9002-1" />
+        <advisory from="security@ubuntu.com">
+          <severity>Critical</severity>
+          <cve href="https://ubuntu.com/security/CVE-2026-3333" priority="critical" public="20261101">CVE-2026-3333</cve>
+        </advisory>
+      </metadata>
+    </definition>
+  </definitions>
+</oval_definitions>

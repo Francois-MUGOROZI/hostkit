@@ -1,0 +1,56 @@
+[
+ {
+  "Name": "/imgtest-web-1",
+  "State": {
+   "Status": "exited",
+   "Running": false,
+   "Paused": false,
+   "Restarting": false,
+   "OOMKilled": false,
+   "Dead": false,
+   "Pid": 0,
+   "ExitCode": 137,
+   "Error": "cannot access path /var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged/usr/share/nginx/html: lstat /var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged/usr: no such file or directory",
+   "StartedAt": "2026-12-06T08:08:48.769955096Z",
+   "FinishedAt": "2026-12-06T08:09:03.644652464Z"
+  },
+  "Mounts": [
+   {
+    "Type": "image",
+    "Name": "nginx:1.27-alpine",
+    "Source": "/var/lib/docker/overlay2/07012d6975f8f857237a3e0e69a2097bc54b3247839e6154f73616932a71bab8/merged",
+    "Destination": "/srv",
+    "Mode": "",
+    "RW": false,
+    "Propagation": "rprivate"
+   }
+  ],
+  "HostConfig": {
+   "Mounts": [
+    {
+     "Type": "image",
+     "Source": "nginx:1.27-alpine",
+     "Target": "/srv",
+     "ImageOptions": {
+      "Subpath": "usr/share/nginx/html"
+     }
+    }
+   ]
+  },
+  "Config": {
+   "Labels": {
+    "com.docker.compose.config-hash": "0d7862f0745cbd826848313e544bb9faa6df6baeefa1c929babc51dc73f8bdf7",
+    "com.docker.compose.container-number": "1",
+    "com.docker.compose.depends_on": "",
+    "com.docker.compose.image": "sha256:b7c873bd97bdc9046fc894e0b216c8aef31e0db4c5b761fb53022e40577ab6c0",
+    "com.docker.compose.image-volume-digest": "/srv=sha256:96868d9fa38f469a86d2f25787e43ee9ad330339d30be260aa9f5a338bb03751",
+    "com.docker.compose.oneoff": "False",
+    "com.docker.compose.project": "imgtest",
+    "com.docker.compose.project.config_files": "/private/tmp/claude-501/-Users-francois-Programming-Personal-hostkit/3fb99a56-e84d-4d44-a905-ca05ea9b2a95/scratchpad/imgtest/compose.yml",
+    "com.docker.compose.project.working_dir": "/private/tmp/claude-501/-Users-francois-Programming-Personal-hostkit/3fb99a56-e84d-4d44-a905-ca05ea9b2a95/scratchpad/imgtest",
+    "com.docker.compose.service": "web",
+    "com.docker.compose.version": "5.7.1"
+   }
+  }
+ }
+]

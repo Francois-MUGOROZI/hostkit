@@ -445,3 +445,59 @@ def test_host_and_deploy_bracket_their_run_for_the_security_watch(tmp_path):
         assert ("predates run-end" in r2.stdout) == (version == "0.3.0"), version
     cmd.unlink()                                                    # no command at all (before the first host run)
     assert run(start).returncode == 0 and run(ends[0]).returncode == 0
+
+
+def postrotate_scripts(text):
+    return [m.strip() for m in text.split("postrotate")[1:] for m in [m.split("endscript")[0]]]
+
+
+def test_log_rotation_reopens_nginx_logs_without_a_docker_kill(tmp_path):
+    # Docker records any `docker kill` (a signal included) as a manual stop:
+    # restart: unless-stopped then leaves the router down after a reboot.
+    rendered = (HOME / "examples" / "hello-server" / "rendered" / "logrotate" / "hostkit-nginx").read_text()
+    scripts = postrotate_scripts(rendered)
+    assert len(scripts) == 2
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "docker").write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n[ "$1" = ps ] && echo abc123\nexit 0\n')
+    (stub / "docker").chmod(0o755)
+    for script in scripts:
+        calls = tmp_path / "calls"
+        calls.unlink(missing_ok=True)
+        subprocess.run(["sh", "-ec", script], check=True,
+                       env={"PATH": f"{stub}:/usr/bin:/bin", "CALLS": str(calls)})
+        lines = calls.read_text().splitlines()
+        assert lines == ["ps -q --filter label=hostkit.role=router",
+                         "exec abc123 nginx -s reopen -c /etc/nginx/hostkit/nginx.conf"], lines
+    template = (HOME / "ansible" / "roles" / "hostkit" / "templates" / "logrotate.j2").read_text()
+    for script in postrotate_scripts(template):
+        code = [ln for ln in script.splitlines() if not ln.strip().startswith("#")]
+        assert not [ln for ln in code if "docker kill" in ln or "docker stop" in ln], code
+
+
+def test_boot_recovery_runs_once_per_boot_after_docker_and_its_failure_is_alerted():
+    unit = (HOME / "ansible" / "roles" / "hostkit" / "templates" / "systemd" / "hostkit-boot.service.j2").read_text()
+    lines = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in unit.splitlines() if "=" in ln and not ln.startswith("#")}
+    assert lines["ExecStart"] == "/usr/local/sbin/hostkit boot"
+    assert lines["Type"] == "oneshot"
+    assert "docker.service" in lines["After"] and "docker.service" in lines["Wants"]
+    assert "network-online.target" in lines["After"]
+    assert lines["OnFailure"] == "hostkit-alert@%n.service"
+    assert lines["TimeoutStartSec"] == "30min"
+    assert lines["WantedBy"] == "multi-user.target"
+    deploy = {t.get("name"): t for t in yaml.safe_load(
+        (HOME / "ansible" / "roles" / "hostkit" / "tasks" / "deploy.yml").read_text())}
+    enable = deploy["Boot recovery at every boot"]["ansible.builtin.systemd_service"]
+    assert enable["name"] == "hostkit-boot.service" and enable["enabled"] == "{{ hostkit_boot_recovery }}"
+    assert "state" not in enable                                      # enabled for the next boot, not run now
+
+
+def test_the_update_reboot_report_is_part_of_the_boot_report():
+    names = {t.get("name"): t for t in tasks("updates")}
+    loop = names["Units"]["loop"]
+    assert not [u for u in loop if "after-boot" in u]
+    gone = names["Its old units gone"]
+    assert gone["ansible.builtin.file"]["state"] == "absent"
+    assert sorted(gone["loop"]) == ["hostkit-update-after-boot.service", "hostkit-update-after-boot.timer"]
+    script = (HOME / "ansible" / "roles" / "updates" / "files" / "hostkit-update.sh").read_text()
+    assert "after-boot)" not in script and "rebooted-for-update" in script

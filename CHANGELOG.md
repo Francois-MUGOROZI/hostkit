@@ -4,6 +4,73 @@ What changed in hostkit, newest first. Versions follow
 [Semantic Versioning](https://semver.org/); a server folder pins the one it is
 operated with (`hostkit_version`).
 
+## 0.4.0 — 2026-12-06
+
+A minor release: after a reboot every app comes back on its own, and nothing
+installs updates by timer any more (the default update behaviour changes). A
+server folder that sets none of the new settings renders the same files as
+with 0.3.3 apart from the nginx log rotation's postrotate line.
+
+### Upgrade
+- Pin `hostkit_version: "0.4.0"`, render, then run **`hostkit host`** and
+  **`hostkit deploy`** (either order).
+- At its next `hostkit host` run a server coming from 0.3.x **stops installing
+  updates on its own**: the monthly install timer is turned off
+  (`updates_mode: check`), and two checks email instead. From then on install
+  with `hostkit-update now` (or `now --reboot`) on the server, at a time you
+  pick. To keep 0.3's monthly install window, set `updates_mode: install`
+  (`updates_schedule` and `updates_reboot` work as before).
+- The host run installs `openscap-scanner` (the critical check's evaluator)
+  and removes `hostkit-update-after-boot.timer` and its service.
+- The deploy installs and enables `hostkit-boot.service` (it runs at the next
+  boot, not during the deploy) and installs the new log rotation file.
+- Until the deploy, the nightly log rotation still marks the router as stopped
+  by hand; a reboot before the deploy can still leave the sites down
+  (`hostkit up` brings them back).
+
+### Added
+- `hostkit-boot.service` and `hostkit boot`: once per boot, after Docker,
+  every stack is brought to its app.yml state as `hostkit up` does (images as
+  they are on the server; `paused` apps stay stopped, `down` apps are left
+  alone), with a wait for health (4 minutes per stack, 20 for all), then one
+  email: `back after reboot: all N stacks healthy`, or which container is not
+  healthy and why. It also says when the boot followed an update reboot (the
+  separate `back after update reboot` email is gone). The last report is in
+  `/var/lib/hostkit/last-boot.txt`; a failed or stuck unit (30 minutes) is
+  emailed. `hostkit_boot_recovery: false` turns it off.
+- `updates_mode` (`check`, the new default, or `install`). With `check`, no
+  timer installs or reboots:
+  - a **critical check** (`updates_critical_schedule`, first Sunday of the
+    month) emails when a published Ubuntu security fix with a CVE of a
+    priority in `updates_critical_priorities` (default `[critical]`) is not
+    in effect on the server, once per new finding. Source: Canonical's USN
+    OVAL for the release (security-metadata.canonical.com), evaluated by
+    OpenSCAP against the installed packages and the running kernel. A check
+    that cannot run (data not reachable or unreadable) fails its unit, which
+    is emailed: never silent.
+  - a **full report** (`updates_report_schedule`, first Sunday of January,
+    April, July and October) emails every pending update, security or not,
+    and whether a reboot would be needed. It installs nothing.
+- `hostkit-update now --reboot`; `hostkit-update critical` and `report` run
+  the checks by hand.
+
+### Changed
+- `hostkit-update now` never reboots unless given `--reboot`; when a reboot
+  is needed it says so (and emails `reboot needed`).
+
+### Fixed
+- After a reboot the router (nginx) stayed down: the nightly log rotation
+  sent it `docker kill -s USR1`, which Docker records as a stop by hand, so
+  `restart: unless-stopped` skipped it at boot. Log rotation now reopens the
+  logs with `docker exec <router> nginx -s reopen`. No other hostkit command
+  signals or stops a container that should come back at boot (`hostkit
+  lifecycle` stops paused apps on purpose).
+- After a reboot a container with a `type: image` volume could not start
+  (`cannot access path <overlay>/merged/<subpath>`), and `hostkit up` stopped
+  on that error. `hostkit up` (so the deploy and the boot recovery too) now
+  removes such a container and recreates it through compose, labels included;
+  any other start failure still stops with its error.
+
 ## 0.3.3 — 2026-12-02
 
 A patch release: one new optional setting. A server folder that does not turn

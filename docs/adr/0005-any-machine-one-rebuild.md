@@ -54,7 +54,10 @@ adopted into that file.
 - Security updates install once a month, in a fixed window, with a reboot
   only when one is needed and an email report. Ubuntu's daily automatic
   upgrades are off, because a change every day or week is too disruptive;
-  `hostkit-update now` handles urgent fixes.
+  `hostkit-update now` handles urgent fixes. (Since hostkit 0.4.0 nothing
+  installs by timer: a monthly check emails pending critical fixes, a
+  quarterly report lists every pending update, and `hostkit-update now`
+  installs at a time the operator picks.)
 - Root logs in with keys only, everywhere.
 
 ## Options considered

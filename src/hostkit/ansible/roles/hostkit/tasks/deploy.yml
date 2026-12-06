@@ -216,6 +216,22 @@
   # (a new server, or one still on kit-* names) does not exist yet.
   when: not (ansible_check_mode and hostkit_drift_units.changed)
 
+- name: Boot recovery unit
+  ansible.builtin.template:
+    src: systemd/hostkit-boot.service.j2
+    dest: /etc/systemd/system/hostkit-boot.service
+    mode: "0644"
+  register: hostkit_boot_unit
+
+# Enabled only: it runs at the next boot, not now.
+- name: Boot recovery at every boot
+  ansible.builtin.systemd_service:
+    name: hostkit-boot.service
+    enabled: "{{ hostkit_boot_recovery }}"
+    daemon_reload: "{{ hostkit_boot_unit.changed }}"
+  # In --check the unit file is not written (see the drift timer above).
+  when: not (ansible_check_mode and hostkit_boot_unit.changed)
+
 - name: Every stack healthy
   ansible.builtin.assert:
     that: hostkit_up.rc | default(0) == 0
