@@ -6,7 +6,7 @@
 # Managed by Ansible (roles/updates).
 #   hostkit-update window      what the monthly timer runs (reboot allowed if configured)
 #   hostkit-update now         the same, by hand, for an urgent fix
-#   hostkit-update after-boot  emails that the server came back after an update reboot
+# After an update reboot, the boot report (hostkit boot, roles/hostkit) says so.
 set -euo pipefail
 . /etc/hostkit-update.conf          # REBOOT=true|false
 STATE=/var/lib/hostkit-update
@@ -37,15 +37,7 @@ run() {
   fi
 }
 
-after_boot() {
-  [ -f "$STATE/rebooted-for-update" ] || exit 0
-  { echo "Back after the update reboot of $(cat "$STATE/rebooted-for-update")."; echo
-    hostkit status 2>/dev/null || docker ps --format '{{.Names}} {{.Status}}'; } | alert "back after update reboot"
-  rm -f "$STATE/rebooted-for-update"
-}
-
 case "${1:-}" in
   window|now) run ;;
-  after-boot) after_boot ;;
-  *) echo "usage: $0 {window|now|after-boot}" >&2; exit 2 ;;
+  *) echo "usage: $0 {window|now}" >&2; exit 2 ;;
 esac

@@ -11,6 +11,10 @@ naming its project and files, so plain `docker compose` works there too.
   hostkit up [stack…] [--pull P]      start stacks in order (all by default) and
                                   wait until healthy; P = missing (default) |
                                   always | never
+  hostkit boot                        after a reboot (hostkit-boot.service): `hostkit up`
+                                  over every stack (images as they are), then
+                                  one email: all healthy, or what is not and why;
+                                  also in /var/lib/hostkit/last-boot.txt
   hostkit pull [stack…] [--always]    fetch every image the stacks run: each
                                   service's own and the ones it mounts
                                   (missing ones; --always: newer ones too)
@@ -252,44 +256,134 @@ def broken_image_mounts(stack, output):
     return out
 
 
+def up_stack(s, pull, timeout):
+    """Brings one stack to its app.yml state: running (started, healthy within
+    timeout), paused (containers at the current config, not started) or down
+    (left alone). Returns (state, healthy, compose error or None)."""
+    st = state(s)
+    if st == "paused":
+        # Kept stopped, but brought to the current config (labels and
+        # all), so nothing on the server keeps an old definition.
+        r = compose(s, "up", "--no-start", "--remove-orphans", "--pull", "never", check=False)
+        log(f"{s}: state paused (app.yml), containers {'updated, ' if r.returncode == 0 else ''}not started")
+        return st, True, None
+    if st != "running":
+        log(f"{s}: state {st} (app.yml), not started")
+        return st, True, None
+    log(f"up {s}")
+    r = compose(s, "up", "-d", "--remove-orphans", "--pull", pull, check=False, pull=pull)
+    broken = broken_image_mounts(s, r.stdout + r.stderr) if r.returncode != 0 else []
+    if broken:
+        # After a reboot Docker cannot prepare the image a container mounts
+        # (type: image volume); starting it again fails the same way. A new
+        # container, through the same compose path (labels, HOSTKIT_IMAGES_*), starts.
+        for name in broken:
+            log(f"{s}: {name} cannot mount its image (Docker lost it at the restart): recreating it")
+            run(["docker", "rm", "-f", name])
+        r = compose(s, "up", "-d", "--remove-orphans", "--pull", pull, check=False, pull=pull)
+    if r.returncode != 0:
+        return st, False, r.stderr.strip()
+    healthy = wait_healthy(s, timeout)
+    if healthy and wiped(s):
+        for m in WIPED_MARKERS:                      # running again after state down
+            if os.path.exists(os.path.join(STACKS, s, m)):
+                os.remove(os.path.join(STACKS, s, m))
+    history = record_images(s)
+    if healthy:
+        prune_images(history, refs=[r for refs in moving_refs(s).values() for r in refs])
+    return st, healthy, None
+
+
 def cmd_up(a):
     stacks = a.stacks or order()
     ok = True
     for s in stacks:
         if not os.path.isdir(os.path.join(STACKS, s)):
             sys.exit(f"hostkit: no stack {s} in {STACKS}")
-        if state(s) == "paused":
-            # Kept stopped, but brought to the current config (labels and
-            # all), so nothing on the server keeps an old definition.
-            r = compose(s, "up", "--no-start", "--remove-orphans", "--pull", "never", check=False)
-            log(f"{s}: state paused (app.yml), containers {'updated, ' if r.returncode == 0 else ''}not started")
-            continue
-        if state(s) != "running":
-            log(f"{s}: state {state(s)} (app.yml), not started")
-            continue
-        log(f"up {s}")
-        r = compose(s, "up", "-d", "--remove-orphans", "--pull", a.pull, check=False, pull=a.pull)
-        broken = broken_image_mounts(s, r.stdout + r.stderr) if r.returncode != 0 else []
-        if broken:
-            # After a reboot Docker cannot prepare the image a container mounts
-            # (type: image volume); starting it again fails the same way. A new
-            # container, through the same compose path (labels, HOSTKIT_IMAGES_*), starts.
-            for name in broken:
-                log(f"{s}: {name} cannot mount its image (Docker lost it at the restart): recreating it")
-                run(["docker", "rm", "-f", name])
-            r = compose(s, "up", "-d", "--remove-orphans", "--pull", a.pull, check=False, pull=a.pull)
-        if r.returncode != 0:
-            sys.exit(f"hostkit: {s}: compose up failed:\n{r.stderr.strip()}")
-        healthy = wait_healthy(s, a.timeout)
-        if healthy and wiped(s):
-            for m in WIPED_MARKERS:                      # running again after state down
-                if os.path.exists(os.path.join(STACKS, s, m)):
-                    os.remove(os.path.join(STACKS, s, m))
-        history = record_images(s)
-        if healthy:
-            prune_images(history, refs=[r for refs in moving_refs(s).values() for r in refs])
+        _, healthy, failed = up_stack(s, a.pull, a.timeout)
+        if failed is not None:
+            sys.exit(f"hostkit: {s}: compose up failed:\n{failed}")
         ok = healthy and ok
     sys.exit(0 if ok else 1)
+
+
+# -- after a reboot ------------------------------------------------------------
+#
+# hostkit-boot.service runs `hostkit boot` once per boot, after Docker: every
+# stack is brought to its app.yml state as `hostkit up` does (running ones
+# started and waited for, a container whose image mount Docker lost recreated,
+# paused ones kept stopped, down ones left alone), then one email says the
+# server is back and whether everything is healthy. Docker's own restart
+# policy is not enough: it skips a container it counts as stopped by hand and
+# one whose image mount it cannot prepare.
+
+BOOT_REPORT = "/var/lib/hostkit/last-boot.txt"
+UPDATE_REBOOT = "/var/lib/hostkit-update/rebooted-for-update"   # written by hostkit-update
+
+
+def why_not_healthy(c):
+    st = c["State"]
+    why = [f"{c['Name'].lstrip('/')}: {st['Status']}"]
+    if st.get("Health", {}).get("Status"):
+        why.append(f"health {st['Health']['Status']}")
+        log_ = st["Health"].get("Log") or []
+        if log_ and (log_[-1].get("Output") or "").strip():
+            why.append(f"last check: {log_[-1]['Output'].strip()[-200:]}")
+    if st["Status"] != "running" and st.get("ExitCode"):
+        why.append(f"exit {st['ExitCode']}")
+    if st.get("Error"):
+        why.append(st["Error"][:300])
+    return ", ".join(why)
+
+
+def boot_report(results, update_reboot):
+    """(subject, body) of the one email sent after a boot. results: [(stack,
+    state, healthy, compose error or None, [problem lines])]."""
+    running = [r for r in results if r[1] == "running"]
+    bad = [r for r in running if not r[2] or r[3] is not None or r[4]]
+    if bad:
+        subject = f"back after reboot: {len(bad)} of {len(running)} stacks NOT healthy"
+    else:
+        subject = f"back after reboot: all {len(running)} stacks healthy"
+    body = []
+    if update_reboot:
+        body += [f"This boot followed the update reboot of {update_reboot}.", ""]
+    for s, st, healthy, failed, problems in results:
+        if st != "running":
+            body.append(f"{s}: {st} (app.yml), {'kept stopped' if st == 'paused' else 'left alone'}")
+        elif failed is not None:
+            body.append(f"{s}: could not start: {failed[-600:]}")
+        elif not healthy or problems:
+            body.append(f"{s}: not healthy")
+            body += [f"  {p}" for p in problems]
+        else:
+            body.append(f"{s}: healthy")
+    return subject, "\n".join(body) + "\n"
+
+
+def cmd_boot(a):
+    deadline = time.time() + a.deadline
+    results = []
+    for s in order():
+        # The stacks after a slow one still start; they get what is left of the deadline to be healthy.
+        try:
+            st, healthy, failed = up_stack(s, "never", max(10, min(a.timeout, int(deadline - time.time()))))
+        except SystemExit as e:                       # a docker command that failed outright
+            st, healthy, failed = state(s), False, str(e.code)
+        problems = [] if st != "running" or failed is not None else \
+            [why_not_healthy(c) for c in containers(project(s)) if health(c) not in ("healthy", "running")]
+        results.append((s, st, healthy, failed, problems))
+    update_reboot = open(UPDATE_REBOOT).read().strip() if os.path.exists(UPDATE_REBOOT) else ""
+    subject, body = boot_report(results, update_reboot)
+    os.makedirs(os.path.dirname(BOOT_REPORT), exist_ok=True)
+    with open(BOOT_REPORT, "w") as f:
+        f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {subject}\n\n{body}")
+    print(f"{subject}\n\n{body}", end="", flush=True)
+    if shutil.which("hostkit-alert"):
+        # A failed email fails the unit, and its OnFailure= tries once more.
+        subprocess.run(["hostkit-alert", subject], input=body, text=True, check=True)
+    if update_reboot:
+        os.remove(UPDATE_REBOOT)
 
 
 def cmd_pull(a):
@@ -1603,6 +1697,10 @@ def main():
     up.add_argument("--pull", choices=["missing", "always", "never"], default="missing")
     up.add_argument("--timeout", type=int, default=240)
     up.set_defaults(f=cmd_up)
+    bt = sub.add_parser("boot")
+    bt.add_argument("--timeout", type=int, default=240, help="seconds each stack has to be healthy")
+    bt.add_argument("--deadline", type=int, default=1200, help="seconds for every stack together")
+    bt.set_defaults(f=cmd_boot)
     ng = sub.add_parser("nginx")
     ng.add_argument("staged")
     ng.set_defaults(f=cmd_nginx)

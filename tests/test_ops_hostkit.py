@@ -655,3 +655,80 @@ def test_a_container_without_an_image_mount_is_never_removed(monkeypatch, tmp_pa
         ops.cmd_up(types.SimpleNamespace(stacks=["static"], pull="missing", timeout=5))
     assert "compose up failed" in str(e.value)
     assert not [ev for ev in events if ev[0] == "run"]
+
+
+def boot_env(monkeypatch, tmp_path, states, health_by_stack, compose_fail=None):
+    """hostkit boot over stacks with the given app.yml states; containers()
+    answers health_by_stack[stack] (list of (name, status, health, error))."""
+    events, mails = [], []
+    stacks = tmp_path / "stacks"
+    stacks.mkdir()
+    for s in states:
+        (stacks / s).mkdir()
+    (stacks / "ORDER").write_text(" ".join(states))
+    monkeypatch.setattr(ops, "STACKS", str(stacks))
+    monkeypatch.setattr(ops, "BOOT_REPORT", str(tmp_path / "last-boot.txt"))
+    monkeypatch.setattr(ops, "UPDATE_REBOOT", str(tmp_path / "rebooted-for-update"))
+    monkeypatch.setattr(ops, "state", lambda s: states[s])
+    monkeypatch.setattr(ops, "project", lambda s: s)
+
+    def containers(p):
+        out = []
+        for name, status, hl, err in health_by_stack.get(p, []):
+            st = {"Status": status, "Error": err, "ExitCode": 255 if err else 0}
+            if hl:
+                st["Health"] = {"Status": hl, "Log": [{"Output": "curl: (7) Failed to connect"}]}
+            out.append({"Name": "/" + name, "State": st, "Mounts": []})
+        return out
+    monkeypatch.setattr(ops, "containers", containers)
+
+    def compose(s, *a, **k):
+        events.append((s, a[:2], k.get("pull")))
+        if compose_fail and s == compose_fail[0] and a[:2] == ("up", "-d"):
+            return types.SimpleNamespace(returncode=1, stdout="", stderr=compose_fail[1])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(ops, "compose", compose)
+    monkeypatch.setattr(ops, "wait_healthy", lambda s, t: all(
+        h in ("healthy", "running", None) and st == "running" for _, st, h, _ in health_by_stack.get(s, [])))
+    monkeypatch.setattr(ops, "record_images", lambda s: {})
+    monkeypatch.setattr(ops, "prune_images", lambda *a, **k: None)
+    monkeypatch.setattr(ops, "moving_refs", lambda s: {})
+    monkeypatch.setattr(ops.shutil, "which", lambda n: "/usr/local/sbin/hostkit-alert" if n == "hostkit-alert" else None)
+    monkeypatch.setattr(ops.subprocess, "run", lambda args, **kw: mails.append((args, kw.get("input"))))
+    return events, mails
+
+
+def test_boot_brings_every_stack_back_and_sends_one_email(monkeypatch, tmp_path):
+    states = {"services": "running", "blog": "running", "shop": "paused", "old": "down", "edge": "running"}
+    events, mails = boot_env(monkeypatch, tmp_path, states, {
+        "services": [("services-postgres-1", "running", "healthy", "")],
+        "blog": [("blog-web-1", "running", "healthy", "")],
+        "edge": [("edge-nginx-1", "running", "healthy", "")]})
+    (tmp_path / "rebooted-for-update").write_text("2026-12-06T02:23:00Z\n")
+    ops.cmd_boot(types.SimpleNamespace(timeout=240, deadline=1200))
+    assert [e[0] for e in events if e[1] == ("up", "-d")] == ["services", "blog", "edge"]   # in order
+    assert ("shop", ("up", "--no-start"), None) in events                                   # paused: not started
+    assert not [e for e in events if e[0] == "old"]                                          # down: left alone
+    assert all(e[2] == "never" for e in events if e[1] == ("up", "-d"))                     # images as they are
+    assert len(mails) == 1
+    (args, body), = mails
+    assert args == ["hostkit-alert", "back after reboot: all 3 stacks healthy"]
+    assert "This boot followed the update reboot of 2026-12-06T02:23:00Z." in body
+    assert "shop: paused (app.yml), kept stopped" in body and "old: down (app.yml), left alone" in body
+    assert not (tmp_path / "rebooted-for-update").exists()                                   # one report per update reboot
+    assert "all 3 stacks healthy" in (tmp_path / "last-boot.txt").read_text()
+
+
+def test_boot_says_which_container_is_not_healthy_and_why(monkeypatch, tmp_path):
+    states = {"services": "running", "blog": "running", "edge": "running"}
+    events, mails = boot_env(monkeypatch, tmp_path, states, {
+        "services": [("services-postgres-1", "running", "healthy", "")],
+        "blog": [("blog-web-1", "running", "unhealthy", "")],
+        "edge": [("edge-nginx-1", "running", "healthy", "")]},
+        compose_fail=("edge", "Error response from daemon: port is already allocated"))
+    ops.cmd_boot(types.SimpleNamespace(timeout=240, deadline=1200))
+    (args, body), = mails
+    assert args == ["hostkit-alert", "back after reboot: 2 of 3 stacks NOT healthy"]
+    assert "blog: not healthy\n  blog-web-1: running, health unhealthy, last check: curl: (7) Failed to connect" in body
+    assert "edge: could not start: Error response from daemon: port is already allocated" in body
+    assert "services: healthy" in body

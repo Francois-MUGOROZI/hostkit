@@ -85,6 +85,34 @@ app logs it.
 | An nginx configuration nginx refuses | nothing to do: the deploy checks it in a throwaway container first, and the live nginx keeps the previous one if it still refuses |
 | Lost data | restore from the backup: one database ([database-onboarding.md](database-onboarding.md#backups--restore)) or the whole server ([rebuild-server.md](rebuild-server.md)) |
 
+## After a reboot
+
+Docker's restart policy alone does not bring everything back: it skips a
+container it counts as stopped by hand, and one whose image mount (a
+`type: image` volume) it can no longer prepare. So at every boot, once Docker
+is up, `hostkit-boot.service` runs `hostkit boot`:
+
+- every stack in start order (engines, apps, edge) is brought to its app.yml
+  state as `hostkit up` does, with the images already on the server: `running`
+  ones are started and waited for (each up to 4 minutes, all within 20); a
+  container whose image mount Docker lost is recreated; `paused` apps stay
+  stopped; `down` apps are left alone;
+- then one email: `back after reboot: all N stacks healthy`, or `back after
+  reboot: K of N stacks NOT healthy` with, for each, the container, its state,
+  its last health check output or Docker's error. After an update reboot the
+  same email says so.
+
+If the unit itself fails or runs past 30 minutes, `FAILED: hostkit-boot.service`
+is emailed. On the server:
+
+```bash
+cat /var/lib/hostkit/last-boot.txt              # the last boot's report
+systemctl status hostkit-boot                   # did it run, and how it ended
+journalctl -u hostkit-boot -b                   # its output at this boot
+```
+
+`hostkit_boot_recovery: false` turns it off (the unit stays installed, not enabled).
+
 ## Emails, and what to do about each
 
 Every hostkit email has a subject starting with `[<server>]`. Netdata's alerts
@@ -107,7 +135,10 @@ have their own format.
 | `security: new image flaws that have a fix` | an image in use has a fixable Critical or High flaw | a platform image: move its pin ([upgrades.md](upgrades.md)). An app's image: its team rebuilds it |
 | `apps: errors or slowness lasting 30 min or more` | an app failed or was slow for real visitors (refused addresses left out) | the times and paths are in the email; the app's access log; its team |
 | `security: weekly digest` | what was refused at the edge, SSH failures, CSP reports | reading only, unless something stands out |
-| `updates installed` / `rebooting` / `back after update reboot` | the monthly security updates | nothing; `back after update reboot` lists every container's state |
+| `back after reboot: all N stacks healthy` | the server rebooted and everything came back | nothing; a reboot you did not plan (the provider, a crash) is worth a look at `journalctl -b -1` |
+| `back after reboot: … NOT healthy` | after a reboot, a stack did not come back | the email names the container and why; `hostkit status`, `docker logs <container>`; then `hostkit up <stack>` |
+| `FAILED: hostkit-boot.service` | the boot recovery itself failed or took over 30 minutes | `journalctl -u hostkit-boot -b`; then `hostkit up` |
+| `updates installed` / `rebooting` | the monthly security updates | nothing; the boot report follows a reboot |
 | `update run FAILED` / `reboot needed` | the update did not finish, or waits for a reboot | `/var/lib/hostkit-update/last.log`; reboot in a quiet hour: `systemctl reboot` |
 
 #### hostkit's own runs and the watch

@@ -299,4 +299,4 @@ Not in this folder; each role installs its own, described in
 | `hostkit-restarts` | `monitoring` | `hostkit-restarts [--show]` |
 | `hostkit-egress-alerts` | `monitoring` | `hostkit-egress-alerts [--show]` |
 | `hostkit-registry-login` | `docker` | `hostkit-registry-login [--dir <dir>] [--adopt] [<host>…]` |
-| `hostkit-update` | `updates` | `hostkit-update window\|now\|after-boot` |
+| `hostkit-update` | `updates` | `hostkit-update window\|now` |

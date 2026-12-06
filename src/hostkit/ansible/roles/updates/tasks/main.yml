@@ -40,7 +40,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [hostkit-update.service, hostkit-update.timer, hostkit-update-after-boot.service, hostkit-update-after-boot.timer]
+  loop: [hostkit-update.service, hostkit-update.timer]
   notify: Reload systemd
 
 - name: Flush handlers (units must be known before enabling)
@@ -53,8 +53,19 @@
     state: "{{ 'started' if updates_enabled else 'stopped' }}"
   when: not ansible_check_mode
 
-- name: Report after an update reboot
+# Before 0.4.0 a timer of its own emailed after an update reboot; the boot
+# report of hostkit-boot.service (roles/hostkit) says it now, in its one email.
+- name: No separate report after an update reboot (part of the boot report)
   ansible.builtin.systemd_service:
     name: hostkit-update-after-boot.timer
-    enabled: true
+    enabled: false
+    state: stopped
+  failed_when: false
   when: not ansible_check_mode
+
+- name: Its old units gone
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop: [hostkit-update-after-boot.service, hostkit-update-after-boot.timer]
+  notify: Reload systemd

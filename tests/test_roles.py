@@ -473,3 +473,31 @@ def test_log_rotation_reopens_nginx_logs_without_a_docker_kill(tmp_path):
     for script in postrotate_scripts(template):
         code = [ln for ln in script.splitlines() if not ln.strip().startswith("#")]
         assert not [ln for ln in code if "docker kill" in ln or "docker stop" in ln], code
+
+
+def test_boot_recovery_runs_once_per_boot_after_docker_and_its_failure_is_alerted():
+    unit = (HOME / "ansible" / "roles" / "hostkit" / "templates" / "systemd" / "hostkit-boot.service.j2").read_text()
+    lines = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in unit.splitlines() if "=" in ln and not ln.startswith("#")}
+    assert lines["ExecStart"] == "/usr/local/sbin/hostkit boot"
+    assert lines["Type"] == "oneshot"
+    assert "docker.service" in lines["After"] and "docker.service" in lines["Wants"]
+    assert "network-online.target" in lines["After"]
+    assert lines["OnFailure"] == "hostkit-alert@%n.service"
+    assert lines["TimeoutStartSec"] == "30min"
+    assert lines["WantedBy"] == "multi-user.target"
+    deploy = {t.get("name"): t for t in yaml.safe_load(
+        (HOME / "ansible" / "roles" / "hostkit" / "tasks" / "deploy.yml").read_text())}
+    enable = deploy["Boot recovery at every boot"]["ansible.builtin.systemd_service"]
+    assert enable["name"] == "hostkit-boot.service" and enable["enabled"] == "{{ hostkit_boot_recovery }}"
+    assert "state" not in enable                                      # enabled for the next boot, not run now
+
+
+def test_the_update_reboot_report_is_part_of_the_boot_report():
+    names = {t.get("name"): t for t in tasks("updates")}
+    loop = names["Units"]["loop"]
+    assert not [u for u in loop if "after-boot" in u]
+    gone = names["Its old units gone"]
+    assert gone["ansible.builtin.file"]["state"] == "absent"
+    assert sorted(gone["loop"]) == ["hostkit-update-after-boot.service", "hostkit-update-after-boot.timer"]
+    script = (HOME / "ansible" / "roles" / "updates" / "files" / "hostkit-update.sh").read_text()
+    assert "after-boot)" not in script and "rebooted-for-update" in script

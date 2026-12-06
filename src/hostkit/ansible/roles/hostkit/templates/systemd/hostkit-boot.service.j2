@@ -1,0 +1,19 @@
+# Installed by the deploy playbook (roles/hostkit). Once per boot, after
+# Docker: every stack to its app.yml state as `hostkit up` does (paused apps
+# stay stopped, down apps are left alone), then one email that the server is
+# back: all stacks healthy, or which container is not and why. The result is
+# kept in /var/lib/hostkit/last-boot.txt. If the unit itself fails (or runs past
+# its time), OnFailure= emails that (roles/monitoring, hostkit-alert).
+[Unit]
+Description=Bring every stack back after boot and report
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+OnFailure=hostkit-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostkit boot
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

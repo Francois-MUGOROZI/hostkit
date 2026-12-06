@@ -2,6 +2,10 @@
 hostkit_drift_schedule: "*-*-* 07:15:00"
 hostkit_drift_timer_enabled: true
 
+# After every boot, hostkit-boot.service brings every stack back to its app.yml
+# state and emails the result (docs/operations.md, "After a reboot").
+hostkit_boot_recovery: true
+
 # Checkouts of apps that live in their own repository (source: in app.yml).
 hostkit_sources_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.cache/hostkit/sources/{{ inventory_hostname }}"
 # true: read outside apps from rendered/stacks/<app>/source/ (CI, no access to their repositories).

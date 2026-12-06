@@ -57,7 +57,7 @@ Times are server time (`base_timezone`) unless the schedule names a zone.
 | Sunday 04:30 +≤ 5 min | `hostkit-security-images.timer` | image flaws | `security_schedule` |
 | Monday 07:00 +≤ 5 min | `hostkit-security-digest.timer` | the weekly digest | `security_schedule` |
 | first Sunday of the month, 04:00 (the server's own timezone) | `hostkit-update.timer` | security updates | `updates_schedule`, `updates_enabled` |
-| 5 min after every boot | `hostkit-update-after-boot.timer` | after an update reboot only: emails that the server is back, with `hostkit status` | — |
+| at every boot, after Docker | `hostkit-boot.service` | every stack back to its app.yml state, then one email: all healthy, or what is not | `hostkit_boot_recovery` |
 | at boot, and whenever Docker restarts | `hostkit-firewall.service` | blocked addresses and egress rules | — |
 
 A run missed while the server was off happens at the next boot
@@ -489,8 +489,8 @@ alone. Moving a pinned version: [`docs/upgrades.md`](../../../docs/upgrades.md).
 | `updates_schedule` | `Sun *-*-01..07 04:00:00` | First Sunday of the month, 04:00 in the server's own timezone (`base_timezone`). Add a zone name to pin one. A window missed while the server was off is skipped |
 | `updates_reboot` | true | Reboot in the window when an update requires it. false: emails "reboot needed" and waits for you |
 
-Five minutes after an update reboot, `hostkit-update-after-boot` emails that the
-server is back, with `hostkit status`. A failed run is emailed too.
+After an update reboot, the boot report (`hostkit-boot.service`, [operations.md](../../../docs/operations.md#after-a-reboot))
+says the server is back and that the boot followed the update. A failed run is emailed too.
 
 On the server:
 
