@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible Hostkit problem
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, access tokens, private keys, real server
+        addresses or domains, or unredacted logs and configuration.
+  - type: input
+    id: version
+    attributes:
+      label: Hostkit version
+      description: The output of `hostkit --version`.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include a minimal, redacted reproduction if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
