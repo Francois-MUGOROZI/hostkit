@@ -16,7 +16,7 @@ import yaml
 
 from hostkit import HOME, __version__
 
-SOURCE = os.environ.get("HOSTKIT_SOURCE", "git+ssh://git@github.com/Francois-MUGOROZI/hostkit")
+SOURCE = os.environ.get("HOSTKIT_SOURCE", "git+https://github.com/Francois-MUGOROZI/hostkit")
 
 # Operation -> how it runs. Playbooks take the server folder as inventory;
 # scripts get their arguments unchanged, with the folder as `-i` where they

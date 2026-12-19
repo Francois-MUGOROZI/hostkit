@@ -8,7 +8,6 @@
   MinIO are shared engines in that stack too. Redis is unchanged: every app
   still uses database 0.
 - **Date:** 2026-08-17
-- **Context owner:** François
 - **Scope:** run one shared instance per engine on a server, with per-app
   credentials; segment network reachability per engine; back the engines up.
 

@@ -7,7 +7,8 @@ hostkit installs as a tool and gives you one command, `hostkit`. It operates
 Docker servers described by a **server folder** that you keep in your own
 repository:
 
-- host setup roles (Docker, firewall, SSH, time zone, monthly security updates);
+- host setup roles (Docker, firewall, SSH, time zone, monthly critical-update
+  checks and quarterly update reports);
 - an edge of nginx (routing, headers, rate limits, one log per app) behind
   Caddy (TLS from Let's Encrypt), another proxy, or certificate files you
   supply (`edge.tls`), rendered from settings and committed so a pull request
@@ -23,9 +24,9 @@ server beyond what the roles manage.
 ## Install
 
 ```bash
-uv tool install git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.4.0
+uv tool install git+https://github.com/Francois-MUGOROZI/hostkit@v0.4.0
 # or run it once, without installing:
-uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v0.4.0 hostkit --version
+uvx --from git+https://github.com/Francois-MUGOROZI/hostkit@v0.4.0 hostkit --version
 ```
 
 To work on hostkit itself: `uv tool install --editable <checkout>`. That counts
@@ -110,7 +111,7 @@ hostkit_version: "0.4.0"
 
 | Operation | Another version runs it | A dev build runs it |
 |---|---|---|
-| `deploy`, `host`, `bootstrap`, `rebuild` | stops, and prints the command to run the pinned version: `uvx --from git+ssh://git@github.com/Francois-MUGOROZI/hostkit@v<pin> hostkit …` | refused |
+| `deploy`, `host`, `bootstrap`, `rebuild` | stops, and prints the command to run the pinned version: `uvx --from git+https://github.com/Francois-MUGOROZI/hostkit@v<pin> hostkit …` | refused |
 | `render`, `validate` | warns | allowed |
 
 - `HOSTKIT_ALLOW_VERSION_MISMATCH=1` goes ahead despite a mismatch (with a warning).
@@ -184,3 +185,15 @@ The edge takes care of TLS, security headers and rate limits. An app must:
 
 Why, and how per framework: [docs/edge.md](docs/edge.md) and
 [docs/app-contract.md](docs/app-contract.md).
+
+## License
+
+Hostkit is source-available under the [Hostkit Source-Available Use License](LICENSE).
+You may use and modify it for operations, including commercial operations and
+paid services, but may not sell or redistribute Hostkit itself or provide it
+to others for independent use. This is not an open-source license.
+
+Hostkit is a tool, not a managed service or a security guarantee. You are
+responsible for your infrastructure, configuration, security, backups, and
+operational decisions. The license disclaims warranties and liability to the
+maximum extent permitted by law.

@@ -3,6 +3,8 @@ name = "hostkit"
 dynamic = ["version"]
 description = "Run Docker servers with Ansible: host setup, a rendered edge, deploys, backups and checks"
 readme = "README.md"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.15"  # ansible-core 2.21 supports 3.12–3.14
 # Exact pins: `uv tool install` reads no lockfile, and renders must be the
 # same on every machine and in CI.

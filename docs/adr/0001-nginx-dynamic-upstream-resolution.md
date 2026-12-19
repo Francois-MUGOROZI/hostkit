@@ -11,7 +11,6 @@
   400. The per-app networks under "Secondary hardening" were never done:
   `apps_network` is still one flat network.
 - **Date:** 2026-06-20
-- **Context owner:** François
 - **Scope:** two fixes — (1) app **bind address** (`HOSTNAME=0.0.0.0`), the
   primary cause; (2) nginx **dynamic upstream resolution**, for recreate
   resilience. Plus a shared-network bootstrap.

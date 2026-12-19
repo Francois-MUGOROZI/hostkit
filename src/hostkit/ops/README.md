@@ -140,8 +140,8 @@ cut short can leave some of them: `status` then says `partial`, and `on`
 replaces them with the full set. The rules are found by their comment,
 `hostkit-egress-lockdown`, as a whole word.
 
-- `iface` defaults to `eth0`, DigitalOcean's. Elsewhere check it with
-  `ip route show default`.
+- `iface` defaults to `eth0`; on a machine with another interface name, check
+  it with `ip route show default`.
 - `persist` copies the script to `/usr/local/sbin/hostkit-egress-lockdown` and
   enables `hostkit-egress-lockdown.service`.
 - `hostkit rebuild --isolate` runs `on` and `persist`. To lift it:

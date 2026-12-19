@@ -1,0 +1,47 @@
+HOSTKIT SOURCE-AVAILABLE USE LICENSE
+Version 1.0
+
+Copyright (c) 2026 Francois MUGOROZI
+
+This license applies to Hostkit and its accompanying source code and
+documentation (the "Software").
+
+Permission is granted to any individual or organization to use, reproduce, and
+modify the Software for any purpose, including commercial purposes. This
+includes operating the Software to administer systems that you own or are
+authorized to manage, including systems managed for customers as part of a
+service.
+
+You may make and provide copies of the Software to your employees and
+contractors, and install copies on systems you administer, only as reasonably
+needed for that permitted use. Those people and systems receive no separate
+right to use or distribute the Software, and you are responsible for ensuring
+they comply with this license.
+
+You may charge for services performed using the Software, but you may not sell,
+sublicense, publish, distribute, or otherwise make the Software or a modified
+version available to others as software, whether by itself or bundled with
+another product. You may not provide the Software to a customer for their
+independent use. A customer may obtain a license separately from the copyright
+holder.
+
+Except for the permissions expressly granted above, all rights are reserved.
+This license does not grant rights to any trademarks.
+
+You are solely responsible for your infrastructure and for selecting,
+configuring, validating, securing, operating, and backing it up. The Software
+is provided only as a tool; you assume all risks arising from its use and are
+responsible for decisions and actions taken with it.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. TO THE MAXIMUM EXTENT
+PERMITTED BY LAW, THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGES,
+OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE, INCLUDING DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR DATA-LOSS DAMAGES. Nothing
+in this license excludes or limits liability that cannot legally be excluded
+or limited.
+
+This is a proprietary, source-available license. It is not an open-source
+license. If you violate its terms, the permissions granted by this license
+terminate.

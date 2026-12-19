@@ -90,10 +90,9 @@ Backups stay off until then, so the new server cannot upload itself as the
 
 ### Restores and a provider's daily caps
 
-A restore downloads the whole snapshot. On a storage account with daily caps
-(Backblaze B2's free daily download and Class B transaction allowances, for
-example), one full restore, or a couple of rehearsals, can use up the day's
-allowance. From then until the provider resets it (00:00 UTC for B2), every
+A restore downloads the whole snapshot. On a storage account with daily
+transfer or request caps, one full restore, or a couple of rehearsals, can use
+up the day's allowance. From then until the provider resets it, every
 call to the repository is refused: the nightly backup, the hourly log copy,
 `fetch-logs`, and the host setup's repository check all fail with an
 "Access Denied" or "cap exceeded" error from restic. The host setup then stops

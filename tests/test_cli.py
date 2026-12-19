@@ -110,13 +110,14 @@ def test_several_pins_are_refused(tmp_path):
 @pytest.mark.parametrize("op", sorted(cli.GUARDED))
 def test_mismatch_stops_operations_that_change_a_server(tmp_path, monkeypatch, op):
     monkeypatch.delenv("HOSTKIT_ALLOW_VERSION_MISMATCH", raising=False)
+    monkeypatch.delenv("HOSTKIT_SOURCE", raising=False)
     folder = server(tmp_path, "9.9.9")
     argv = [op, str(folder), "--check"]
     with pytest.raises(cli.Stop) as e:
         cli.check_folder(op, str(folder), argv)
     msg = str(e.value)
     assert "9.9.9" in msg and __version__ in msg
-    assert f"uvx --from {cli.SOURCE}@v9.9.9 hostkit {op} {folder} --check" in msg
+    assert f"uvx --from git+https://github.com/Francois-MUGOROZI/hostkit@v9.9.9 hostkit {op} {folder} --check" in msg
 
 
 @pytest.mark.parametrize("op", ["render", "validate"])

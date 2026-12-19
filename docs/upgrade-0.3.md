@@ -12,7 +12,7 @@ machine, run there over SSH.
 
 ## 1. The server folder
 
-- Install 0.3.0 (`uv tool install git+ssh://…/hostkit@v0.3.0`).
+- Install 0.3.0 (`uv tool install git+https://github.com/Francois-MUGOROZI/hostkit@v0.3.0`).
 - In `host_vars/<host>.yml`:
   - the settings key `kit:` becomes `hostkit:` (the values stay as they are;
     `hostkit render` stops with a message while the old key is there);
@@ -109,7 +109,7 @@ the containers' recreation in step 4):
    key, `hostkit_version: "0.2.0"`, the 0.2.0 render). A
    `git checkout <commit> -- <folder>` would leave the newer rendered files
    (`hostkit.yml`, `logrotate/hostkit-nginx`) behind, and the deploy refuses.
-   Then, with 0.2.0 (`uvx --from git+ssh://…/hostkit@v0.2.0 hostkit …`):
+   Then, with 0.2.0 (`uvx --from git+https://github.com/Francois-MUGOROZI/hostkit@v0.2.0 hostkit …`):
    `hostkit host <server-folder>`.
 4. With 0.2.0: `hostkit deploy <server-folder>` (every container recreated
    with the old labels).

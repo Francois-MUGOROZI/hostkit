@@ -8,7 +8,6 @@
   volumes first, and `hostkit lifecycle` (paused, emptied or removed apps)
   before `hostkit provision`; the apps and the edge then start in one `hostkit up`.
 - **Date:** 2026-10-26
-- **Context owner:** François
 - **Supersedes:** hand-written nginx and Caddy files, per-app compose files
   and a hand-kept network list (see [ADR 0001](0001-nginx-dynamic-upstream-resolution.md))
 - **Affected components:** `defaults.yml`, hostkit's Ansible playbooks

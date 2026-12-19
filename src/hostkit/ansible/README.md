@@ -289,9 +289,8 @@ RESTIC_PASSWORD_FILE=<root_dir>/infra/backup.restic-password
 
 Give the server a key that can list, read and write but **not delete**, scoped
 to its own prefix, and set the bucket to remove hidden files after 30 days.
-On Backblaze B2 that is `b2 key create --bucket <bucket> --name-prefix
-<server-name>/ <key-name> listBuckets,listFiles,readFiles,writeFiles`; restic's
-deletes then only hide files, so a compromised server cannot erase history.
+The exact steps depend on the storage provider. Restic's deletes then only
+hide files, so a compromised server cannot erase history.
 
 The role generates the repository password on first run. **Copy it into your
 password manager** — without it the backups cannot be read:
@@ -355,8 +354,8 @@ Every hour at :05 `hostkit-logs` writes the journal's new lines as text
 (`/var/log/hostkit/journal/<UTC day>/<hour>.log.gz`) and sends them, nginx's logs
 and the security reports to the same repository as snapshots tagged
 `hostkit-logs`: for analysis, never restored (restore and rebuild take
-`hostkit-backup`). Only what is new is sent each hour; uploads cost nothing on B2,
-storage grows with the logs (a few MB a day for a small server). Kept 90 days on the server,
+`hostkit-backup`). Only what is new is sent each hour; storage grows with the
+logs (a few MB a day for a small server). Kept 90 days on the server,
 then 3 monthly snapshots: about 6 months in all. Netdata alerts when the copy
 is 6 hours late. The nightly run emails when the repository passes
 `backup_storage_alert_gb` (8). `hostkit-logs --export` writes the text files
@@ -427,8 +426,8 @@ without an alert address (`SMTP_TO`, or `monitoring_alert_email`).
 
 To switch provider: edit that file, then
 `hostkit host <server-folder> --tags monitoring`.
-Some providers only accept mail from authorised IP addresses (Brevo answers
-`525 Unauthorized IP address`) — authorise the server's IP there first.
+Some providers accept mail only from authorised IP addresses; authorise the
+server's IP with the provider first.
 
 On the server:
 
@@ -441,7 +440,7 @@ hostkit-egress-alerts --show                           # what the egress check w
 ```
 
 The Netdata dashboard listens on `127.0.0.1:19999` only — see
-[`docs/connect-via-tunnel.md`](../../../docs/connect-via-tunnel.md).
+[`docs/operations.md`](../../../docs/operations.md#looking-at-a-server).
 
 ## Security checks (`roles/security`)
 

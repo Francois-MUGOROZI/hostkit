@@ -5,7 +5,6 @@
   only in the password manager) and `ssh_revoked_keys`, which removes a key
   from root's authorised keys ([`operators.md`](../operators.md)).
 - **Date:** 2026-10-27
-- **Context owner:** François
 - **Affected components:** `bootstrap.yml`, `hostkit rebuild`,
   `terraform/servers/digitalocean`, host roles (`base`, `ssh`, `firewall`, `docker`,
   `updates`), [`rebuild-server.md`](../rebuild-server.md)
@@ -14,7 +13,7 @@
 
 Rebuilding a lost server worked, but only through hand steps:
 - secrets copied over by hand;
-- a personal registry login;
+- a registry login;
 - fail2ban and update settings that existed only because someone set them
   on that one machine;
 - several scripts, each run by hand.
